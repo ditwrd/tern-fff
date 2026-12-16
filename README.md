@@ -16,7 +16,7 @@ Fuzzy-jump to any terminal pane by its working directory, across every Tern sess
 
 What it adds over Tern's built-in navigator:
 
-- **Grouped by space.** Rows sit under one header per space, so you can see which panes share a space. The current space is marked.
+- **Grouped as a tree.** Each space is a root line. Its tabs sit under it, and each tab lists its panes, so you can see how panes are laid out inside a space. The current space and tab are marked.
 - **Recency first.** Every focus change is recorded, including native ones (click, key, tab or space switch). Recently used panes and spaces rank higher. With an empty query, the previous pane is selected, so Enter jumps back.
 - **All machines.** Panes on remote Tern hosts are listed under `<host> · <space>`, and focus works across hosts.
 - **Directories.** Queries also search directories under configured roots and open a match in a new tab.
@@ -79,7 +79,7 @@ Optional `config.json` in the plugin data directory (`tern.plugin.data`):
 
 - `roots`: directories searched by the directory search. Defaults to `~/projects`.
 - `max_depth`: how deep the directory search descends.
-- `group`: set to `false` to turn off the space headers.
+- `group`: set to `false` to flatten the tree into a plain list.
 
 ## Project Structure
 
