@@ -3,9 +3,10 @@
 --
 -- Lookup order: a dev build at <plugin.dir>/bin/fff-nav-match, then the cached
 -- release download at <plugin.data>/helper/<V>/<target>/fff-nav-match.
--- `ensure` downloads the release tarball for this machine, checks it against
--- SHA256SUMS, extracts it and moves it into the cache. Every step runs in a
--- process callback: timers do not fire while the UI is idle (notes/live-verify.md).
+-- `ensure` downloads the release tarball for this machine over https, checks
+-- its SHA-256 against the digest pinned in PINS, extracts it and moves it into
+-- the cache. Every step runs in a process callback: timers do not fire while
+-- the UI is idle (notes/live-verify.md).
 local M = {}
 
 local HELPER_VERSION = "0.1.0"
@@ -15,10 +16,17 @@ local BINARY = "fff-nav-match"
 local DEV_SUBPATH = "/bin/" .. BINARY
 local CACHE_SUBPATH = "/helper/" .. HELPER_VERSION
 local RELEASE_BASE = "https://github.com/ditwrd/tern-fff/releases/download/v" .. HELPER_VERSION
--- Testing hook: a directory holding the release assets, replacing RELEASE_BASE.
-local RELEASE_BASE_ENV = "FFF_NAV_RELEASE_BASE"
-local SUMS_NAME = "SHA256SUMS"
-local SUMS_MAX_BYTES = 64 * 1024
+-- SHA-256 of each release tarball, keyed by target. They pin helper release
+-- v<HELPER_VERSION>. Copy each digest from that release's SHA256SUMS only after
+-- `gh attestation verify` passes for its tarball. Update them together with
+-- HELPER_VERSION in a follow-up commit made after the release exists, since a
+-- release cannot contain its own hashes.
+local PINS: { [string]: string } = {
+	["aarch64-apple-darwin"] = "06cd1ea0911366b6e4d00f8bf34d3e74611029f13d06f303495c78d98fc63624",
+	["x86_64-apple-darwin"] = "bb254290b2137b9e41f0212c9805209472da7c7d3462d792120ed37acf607114",
+	["x86_64-unknown-linux-gnu"] = "5bbd3df9354766c4224971ad2ff2506697937d4bbacb56cbeede6c7278816eb3",
+	["aarch64-unknown-linux-gnu"] = "06ed1931afbba4d0a59ba588651183f6312d5eb90dbd68a38b34a42e058325fa",
+}
 local QUICK_MS = 10000
 local TRANSFER_MS = 130000
 local TARGETS = { "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu" }
@@ -29,14 +37,12 @@ type Cont = (ProcessResult, any?) -> ()
 type Runner = ({ string }, ProcOpts?, Cont) -> ()
 export type Host = {
 	fs: {
-		read: (string, number?) -> string,
 		exists: (string) -> boolean,
 		mkdir: (string) -> (),
 		remove: (string) -> (),
 	},
 	process: { run: Runner },
 	plugin: { dir: string, data: string },
-	getenv: (string) -> string?,
 	now: () -> number,
 }
 -- cx is a window cx when the step ran in the window, nil on the host.
@@ -69,6 +75,11 @@ function M.asset_name(target: string): string
 	return BINARY .. "-" .. HELPER_VERSION .. "-" .. target .. ".tar.gz"
 end
 
+-- Pinned SHA-256 (lowercase hex) of the release tarball for `target`, or nil.
+function M.pin_for(target: string): string?
+	return PINS[target]
+end
+
 -- Maps `uname -s` and `uname -m` output to a release target, or nil.
 function M.target_for(sysname: string, machine: string): string?
 	local s = trim(sysname)
@@ -89,34 +100,6 @@ function M.target_for(sysname: string, machine: string): string?
 		end
 	end
 	return nil
-end
-
--- Returns the digest listed for `asset`. Rejects malformed lines, names with
--- a path separator anywhere in the file, duplicate entries and missing entries.
-function M.parse_sums(text: string, asset: string): (string?, string?)
-	if string.find(asset, "/", 1, true) ~= nil then
-		return nil, "bad asset name"
-	end
-	local found: string? = nil
-	for line in string.gmatch(text, "[^\n]+") do
-		local hex, name = string.match(line, "^(%x+)%s+%*?(.-)%s*$")
-		if hex == nil or name == nil or #hex ~= 64 then
-			return nil, "malformed " .. SUMS_NAME .. " line"
-		end
-		if string.find(name, "/", 1, true) ~= nil or string.find(name, "\\", 1, true) ~= nil then
-			return nil, "unsafe filename in " .. SUMS_NAME
-		end
-		if name == asset then
-			if found ~= nil then
-				return nil, "duplicate " .. SUMS_NAME .. " entry for " .. asset
-			end
-			found = string.lower(hex)
-		end
-	end
-	if found == nil then
-		return nil, "no " .. SUMS_NAME .. " entry for " .. asset
-	end
-	return found, nil
 end
 
 -- Accepts a `tar -tzf` listing that holds exactly one member, `fff-nav-match`.
@@ -183,18 +166,7 @@ local function trimmed_detail(r: ProcessResult): string
 	return ": " .. string.sub(first, 1, 160)
 end
 
--- Base URL and curl --proto for the release assets. The override is for local
--- testing only, so it also allows plain http.
-local function release_base(h: Host): (string, string)
-	local override = h.getenv(RELEASE_BASE_ENV)
-	if override ~= nil and override ~= "" then
-		local base = string.gsub(override, "/+$", "")
-		return base, "=http,https"
-	end
-	return RELEASE_BASE, "=https"
-end
-
-local function curl_argv(url: string, out: string, proto: string): { string }
+local function curl_argv(url: string, out: string): { string }
 	return {
 		"curl",
 		"--fail",
@@ -202,7 +174,7 @@ local function curl_argv(url: string, out: string, proto: string): { string }
 		"--show-error",
 		"--location",
 		"--proto",
-		proto,
+		"=https",
 		"--tlsv1.2",
 		"--max-time",
 		"120",
@@ -219,7 +191,6 @@ local function install(h: Host)
 	local tmp = ""
 	local asset = ""
 	local tar_path = ""
-	local sums_path = ""
 	local final = ""
 	local bin_tmp = ""
 
@@ -330,7 +301,12 @@ local function install(h: Host)
 		end)
 	end
 
-	local function step_verify(sys: string, expected: string, cx: any?)
+	local function step_verify(sys: string, target: string, cx: any?)
+		local expected = M.pin_for(target)
+		if expected == nil then
+			fail("no pinned checksum for " .. asset, cx)
+			return
+		end
 		local argv = { "sha256sum", tar_path }
 		if sys == "Darwin" then
 			argv = { "shasum", "-a", "256", tar_path }
@@ -350,7 +326,6 @@ local function install(h: Host)
 
 	local function step_fetch(sys: string, target: string, cx: any?)
 		asset = M.asset_name(target)
-		local base, proto = release_base(h)
 		local dir = h.plugin.data .. CACHE_SUBPATH .. "/" .. target
 		final = dir .. "/" .. BINARY
 		tmp = dir .. "/.tmp-" .. string.format("%d", math.floor(h.now()))
@@ -360,28 +335,12 @@ local function install(h: Host)
 			return
 		end
 		tar_path = tmp .. "/" .. asset
-		sums_path = tmp .. "/" .. SUMS_NAME
 		bin_tmp = tmp .. "/" .. BINARY
-		run(curl_argv(base .. "/" .. asset, tar_path, proto), { timeout_ms = TRANSFER_MS }, function(r1, cx1)
+		run(curl_argv(RELEASE_BASE .. "/" .. asset, tar_path), { timeout_ms = TRANSFER_MS }, function(r1, cx1)
 			if not succeeded(r1, "tarball download", cx1) then
 				return
 			end
-			run(curl_argv(base .. "/" .. SUMS_NAME, sums_path, proto), { timeout_ms = TRANSFER_MS }, function(r2, cx2)
-				if not succeeded(r2, SUMS_NAME .. " download", cx2) then
-					return
-				end
-				local okr, text = pcall(h.fs.read, sums_path, SUMS_MAX_BYTES)
-				if not okr then
-					fail("could not read " .. SUMS_NAME .. ": " .. tostring(text), cx2)
-					return
-				end
-				local expected, perr = M.parse_sums(text, asset)
-				if expected == nil then
-					fail(perr or ("bad " .. SUMS_NAME), cx2)
-					return
-				end
-				step_verify(sys, expected, cx2)
-			end)
+			step_verify(sys, target, cx1)
 		end)
 	end
 

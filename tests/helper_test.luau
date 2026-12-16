@@ -33,8 +33,10 @@ local DATA_DIR = "/fake/data"
 local DEV_PATH = PLUGIN_DIR .. "/bin/fff-nav-match"
 local TARGET = "x86_64-unknown-linux-gnu"
 local CACHE_PATH = DATA_DIR .. "/helper/" .. helper.HELPER_VERSION .. "/" .. TARGET .. "/fff-nav-match"
+local TMP_DIR = DATA_DIR .. "/helper/" .. helper.HELPER_VERSION .. "/" .. TARGET .. "/.tmp-42"
 local ASSET = "fff-nav-match-" .. helper.HELPER_VERSION .. "-" .. TARGET .. ".tar.gz"
-local GOOD = string.rep("a", 64)
+local RELEASE_URL = "https://github.com/ditwrd/tern-fff/releases/download/v" .. helper.HELPER_VERSION .. "/" .. ASSET
+local PIN: string = helper.pin_for(TARGET) or error("no pin for " .. TARGET)
 local BAD = string.rep("b", 64)
 
 type Result = { status: number?, stdout: string?, stderr: string?, timed_out: boolean? }
@@ -45,18 +47,20 @@ local function pending(_argv: { string }): Result?
 	return nil
 end
 
+-- Paths passed to fs.remove, in call order.
+local removed: { string } = {}
+
 -- Fake tern host. `reply` answers each process call; returning nil leaves it pending.
-local function fake_host(present: { [string]: boolean }, reply: Reply, runs: { string }, sums: string): any
+local function fake_host(present: { [string]: boolean }, reply: Reply, runs: { string }): any
 	return {
 		fs = {
-			read = function(_p: string, _max: number?): string
-				return sums
-			end,
 			exists = function(p: string): boolean
 				return present[p] == true
 			end,
 			mkdir = function(_p: string) end,
-			remove = function(_p: string) end,
+			remove = function(p: string)
+				table.insert(removed, p)
+			end,
 		},
 		process = {
 			run = function(argv: { string }, _opts: any, cb: any)
@@ -68,9 +72,6 @@ local function fake_host(present: { [string]: boolean }, reply: Reply, runs: { s
 			end,
 		},
 		plugin = { dir = PLUGIN_DIR, data = DATA_DIR },
-		getenv = function(_k: string): string?
-			return nil
-		end,
 		now = function(): number
 			return 42
 		end,
@@ -100,10 +101,11 @@ local function release_reply(rel: Release): Reply
 	end
 end
 
-local function setup(present: { [string]: boolean }, reply: Reply, sums: string): { string }
+local function setup(present: { [string]: boolean }, reply: Reply): { string }
 	local runs: { string } = {}
 	helper._reset()
-	helper._set_host(fake_host(present, reply, runs, sums))
+	table.clear(removed)
+	helper._set_host(fake_host(present, reply, runs))
 	return runs
 end
 
@@ -134,30 +136,12 @@ for _, c in TARGET_CASES do
 	eq("target " .. c.sys .. "/" .. c.machine, helper.target_for(c.sys, c.machine), c.want)
 end
 
--- Checksum parsing.
-local SUMS = GOOD .. "  " .. ASSET .. "\n" .. BAD .. "  other.tar.gz\n"
-eq("sums accept good entry", helper.parse_sums(SUMS, ASSET), GOOD)
-
-do
-	local got, err = helper.parse_sums(BAD .. "  other.tar.gz\n", ASSET)
-	eq("sums reject missing entry", got, nil)
-	has("sums missing entry reason", err, "no SHA256SUMS entry")
+-- Pinned checksums: every release target has a 64-char lowercase hex digest.
+for _, t in { "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu" } do
+	local pin = helper.pin_for(t)
+	eq("pin is 64 lowercase hex: " .. t, pin ~= nil and #pin == 64 and string.find(pin, "^%x+$") ~= nil and string.find(pin, "%u") == nil, true)
 end
-do
-	local got, err = helper.parse_sums(GOOD .. "  ../" .. ASSET .. "\n", ASSET)
-	eq("sums reject path in filename", got, nil)
-	has("sums path reason", err, "unsafe filename")
-end
-do
-	local got, err = helper.parse_sums(SUMS, "dir/" .. ASSET)
-	eq("sums reject asset with slash", got, nil)
-	has("sums asset slash reason", err, "bad asset name")
-end
-do
-	local got, err = helper.parse_sums(SUMS .. GOOD .. "  " .. ASSET .. "\n", ASSET)
-	eq("sums reject duplicate entry", got, nil)
-	has("sums duplicate reason", err, "duplicate")
-end
+eq("pin for unknown target", helper.pin_for("x86_64-pc-windows-msvc"), nil)
 
 -- Archive listing.
 eq("listing accepts one binary", helper.check_listing("fff-nav-match\n"), nil)
@@ -167,21 +151,21 @@ eq("listing rejects absolute path", helper.check_listing("/abs/fff-nav-match\n")
 
 -- Lookup order.
 do
-	setup({ [DEV_PATH] = true, [CACHE_PATH] = true }, pending, SUMS)
+	setup({ [DEV_PATH] = true, [CACHE_PATH] = true }, pending)
 	eq("lookup prefers dev build over cache", helper.path(), DEV_PATH)
 end
 do
-	setup({ [CACHE_PATH] = true }, pending, SUMS)
+	setup({ [CACHE_PATH] = true }, pending)
 	eq("lookup finds cached download", helper.path(), CACHE_PATH)
 end
 do
-	setup({}, pending, SUMS)
+	setup({}, pending)
 	eq("lookup reports absent helper", helper.path(), nil)
 end
 
 -- ensure: cached helper is used without a download.
 do
-	local runs = setup({ [CACHE_PATH] = true }, pending, SUMS)
+	local runs = setup({ [CACHE_PATH] = true }, pending)
 	local path, err, calls = ensure_now()
 	eq("ensure uses cached helper", path, CACHE_PATH)
 	eq("ensure cached has no error", err, nil)
@@ -191,7 +175,7 @@ end
 
 -- ensure: concurrent callers share one attempt.
 do
-	local runs = setup({}, pending, SUMS)
+	local runs = setup({}, pending)
 	ensure_now()
 	ensure_now()
 	eq("single-flight starts one process", #runs, 1)
@@ -200,9 +184,9 @@ end
 
 -- ensure: a failed attempt is remembered and not retried.
 do
-	local runs = setup({}, function(argv: { string }): Result?
+	local runs = setup({}, function(_argv: { string }): Result?
 		return { status = 1, stderr = "boom\n" }
-	end, SUMS)
+	end)
 	local _, err1 = ensure_now()
 	has("failure reported", err1, "uname -s failed: boom")
 	local _, err2, calls = ensure_now()
@@ -211,42 +195,60 @@ do
 	eq("failure does not retry the process", #runs, 1)
 end
 
--- ensure: full install, then each rejection path.
+-- ensure: the tarball is the only download, over https only, with no http fallback.
 do
-	local runs = setup({}, release_reply({ actual = GOOD, listing = "fff-nav-match\n" }), SUMS)
+	local runs = setup({}, release_reply({ actual = PIN, listing = "fff-nav-match\n" }))
+	ensure_now()
+	local curls: { string } = {}
+	local sums_fetch = false
+	for _, r in runs do
+		if string.sub(r, 1, 5) == "curl " then
+			table.insert(curls, r)
+		end
+		if string.find(r, "SHA256SUMS", 1, true) ~= nil then
+			sums_fetch = true
+		end
+	end
+	eq("install downloads exactly one file", #curls, 1)
+	has("download is the tarball", curls[1], RELEASE_URL)
+	has("download is https only", curls[1], "--proto =https ")
+	eq("download has no http fallback", string.find(curls[1] or "", "=http,", 1, true) == nil, true)
+	eq("install never fetches SHA256SUMS", sums_fetch, false)
+end
+
+-- ensure: full install against the pinned digest.
+do
+	local runs = setup({}, release_reply({ actual = PIN, listing = "fff-nav-match\n" }))
 	local path, err = ensure_now()
 	eq("install returns cache path", path, CACHE_PATH)
 	eq("install reports no error", err, nil)
 	eq("install moves into cache", ran(runs, "mv -f "), true)
+	eq("install removes temp dir", removed[1], TMP_DIR)
 end
+
+-- ensure: rejection paths.
 do
-	local runs = setup({}, release_reply({ actual = BAD, listing = "fff-nav-match\n" }), SUMS)
+	local runs = setup({}, release_reply({ actual = BAD, listing = "fff-nav-match\n" }))
 	local path, err = ensure_now()
 	eq("mismatch returns no path", path, nil)
-	has("mismatch reason", err, "checksum mismatch")
+	has("mismatch reason", err, "checksum mismatch for " .. ASSET)
 	eq("mismatch never moves into cache", ran(runs, "mv "), false)
 	eq("mismatch never extracts", ran(runs, "tar -xzf"), false)
+	eq("mismatch removes temp dir", removed[1], TMP_DIR)
 end
 do
-	local runs = setup({}, release_reply({ actual = GOOD, listing = "fff-nav-match\nextra\n" }), SUMS)
+	local runs = setup({}, release_reply({ actual = PIN, listing = "fff-nav-match\nextra\n" }))
 	local path, err = ensure_now()
 	eq("two-member archive returns no path", path, nil)
 	has("two-member archive reason", err, "exactly one")
 	eq("two-member archive never extracts", ran(runs, "tar -xzf"), false)
 end
 do
-	local runs = setup({}, release_reply({ actual = GOOD, listing = "../fff-nav-match\n" }), SUMS)
+	local runs = setup({}, release_reply({ actual = PIN, listing = "../fff-nav-match\n" }))
 	local path, err = ensure_now()
 	eq("traversal archive returns no path", path, nil)
 	has("traversal archive reason", err, "exactly one")
 	eq("traversal archive never extracts", ran(runs, "tar -xzf"), false)
-end
-do
-	local runs = setup({}, release_reply({ actual = GOOD, listing = "fff-nav-match\n" }), BAD .. "  other.tar.gz\n")
-	local path, err = ensure_now()
-	eq("missing sums entry returns no path", path, nil)
-	has("missing sums entry reason", err, "no SHA256SUMS entry")
-	eq("missing sums entry never extracts", ran(runs, "tar -xzf"), false)
 end
 
 if failures == 0 then

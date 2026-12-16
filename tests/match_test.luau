@@ -12,9 +12,6 @@ local helper = require("../lib/helper")
 
 helper._set_host({
 	fs = {
-		read = function(_p: string, _max: number?): string
-			error("unexpected read")
-		end,
 		exists = function(p: string): boolean
 			return p == plugin_dir .. "/bin/fff-nav-match"
 		end,
@@ -27,9 +24,6 @@ helper._set_host({
 		end,
 	},
 	plugin = { dir = plugin_dir, data = "/fake/data" },
-	getenv = function(_k: string): string?
-		return nil
-	end,
 	now = function(): number
 		return 0
 	end,
