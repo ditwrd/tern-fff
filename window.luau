@@ -31,10 +31,10 @@ export type Seg = { text: string, hit: boolean }
 
 -- One picker row as ui.luau renders it. Header rows name a space group and tab
 -- rows name a tab; both are not selectable. Selectable rows use their visible
--- index as `key`. `prefix` is the tree connector, drawn apart from the label.
+-- index as `key`. `depth` is the indent level; hierarchy is shown by indent alone.
 export type Row = {
 	key: string,
-	prefix: string, -- tree connector, "" in flat mode
+	depth: number, -- indent level, 0 in flat mode
 	chip: string, -- program name, "dir" for directories, "" when none
 	kind: string, -- kinds.classify tone, "" for group and tab rows
 	segs: { Seg }, -- basename (group or tab title for headers), match-highlighted
@@ -69,6 +69,7 @@ type Picker = {
 	lines: { tree.Line },
 	mounted: boolean,
 	dir_error_shown: boolean,
+	ui_font: number, -- Tern UI font size in px; 13 is the design size
 }
 
 -- Toasts raised from callbacks that carry no cx. The next event handler
@@ -257,7 +258,7 @@ local function build_model(p: Picker): Model
 		if line.kind == "header" then
 			table.insert(rows, {
 				key = "h" .. tostring(#rows + 1),
-				prefix = "",
+				depth = 0,
 				chip = "",
 				kind = "",
 				segs = tern.json.array({ { text = group_label(e), hit = false } }),
@@ -286,7 +287,7 @@ local function build_model(p: Picker): Model
 			end
 			table.insert(rows, {
 				key = "t" .. tostring(#rows + 1),
-				prefix = line.prefix,
+				depth = line.depth,
 				chip = "",
 				kind = "",
 				segs = tern.json.array({ { text = e.tab_title, hit = false } }),
@@ -312,7 +313,7 @@ local function build_model(p: Picker): Model
 			local dir = e.kind == "dir"
 			table.insert(rows, {
 				key = tostring(line.first),
-				prefix = line.prefix,
+				depth = line.depth,
 				chip = if dir then "dir" else e.program,
 				kind = if dir then "dir" else kinds.classify(e.program, e.busy, e.at_prompt),
 				segs = tern.json.array(tail),
@@ -334,7 +335,7 @@ local function build_model(p: Picker): Model
 	if total > #p.visible then
 		table.insert(rows, {
 			key = "more",
-			prefix = "",
+			depth = 0,
 			chip = "",
 			kind = "",
 			segs = tern.json.array({ { text = string.format("%d more...", total - #p.visible), hit = false } }),
@@ -351,7 +352,7 @@ local function build_model(p: Picker): Model
 			crumb = "",
 		})
 	end
-	return { query = p.query, rows = tern.json.array(rows), selected = selected_row, shown = #p.visible, total = total }
+	return { ui_font = p.ui_font, query = p.query, rows = tern.json.array(rows), selected = selected_row, shown = #p.visible, total = total }
 end
 
 local function push(p: Picker)
@@ -554,6 +555,17 @@ local function on_helper(path: string?, err: string?, cx: any?)
 	end
 end
 
+-- Window mounts sit outside Tern's zoomed regions, so the picker scales itself.
+local function ui_font_size(cx: any): number
+	local ok, size = pcall(function()
+		return cx.settings:get("ui_font_size")
+	end)
+	if ok and type(size) == "number" and size > 0 then
+		return math.clamp(math.floor(size + 0.5), 8, 40)
+	end
+	return 13
+end
+
 local function open(cx: any)
 	local previous = active
 	if previous ~= nil then
@@ -575,6 +587,7 @@ local function open(cx: any)
 		lines = {},
 		mounted = false,
 		dir_error_shown = false,
+		ui_font = ui_font_size(cx),
 	}
 	active = p
 	refresh(p, "")

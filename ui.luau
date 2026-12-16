@@ -6,7 +6,7 @@
 type Seg = { text: string, hit: boolean }
 type Row = {
 	key: string,
-	prefix: string,
+	depth: number,
 	chip: string,
 	kind: string,
 	segs: { Seg },
@@ -61,14 +61,9 @@ end
 -- Group and tab header rows. Headers are not bound, so clicks do nothing.
 local function render_header(ui: any, rk: string, row: Row)
 	ui.el(rk, "list", "li")
-	ui.classes(rk, if row.tab then "fff-tab" else "fff-group")
+	ui.classes(rk, (if row.tab then "fff-tab" else "fff-group") .. " fff-d" .. tostring(row.depth))
 	ui.el(rk .. "g", rk, "span")
 	ui.classes(rk .. "g", "fff-gut")
-	if row.prefix ~= "" then
-		ui.el(rk .. "p", rk, "span")
-		ui.classes(rk .. "p", "fff-tree")
-		ui.text(rk .. "p", row.prefix)
-	end
 	ui.el(rk .. "n", rk, "span")
 	ui.classes(rk .. "n", if row.tab and row.current then "fff-name fff-name-cur" else "fff-name")
 	ui.text(rk .. "n", row.segs[1].text)
@@ -88,18 +83,13 @@ local function render_row(ui: any, rk: string, row: Row, selected: boolean)
 		return
 	end
 	payloads[rk] = row.key
-	ui.classes(rk, if selected then "fff-row fff-sel" else "fff-row")
+	ui.classes(rk, (if selected then "fff-row fff-sel" else "fff-row") .. " fff-d" .. tostring(row.depth))
 	ui.bind(rk, "click")
 	ui.el(rk .. "g", rk, "span")
 	ui.classes(rk .. "g", "fff-gut")
 	if row.busy then
 		ui.el(rk .. "b", rk .. "g", "span")
 		ui.classes(rk .. "b", "fff-busy")
-	end
-	if row.prefix ~= "" then
-		ui.el(rk .. "p", rk, "span")
-		ui.classes(rk .. "p", "fff-tree")
-		ui.text(rk .. "p", row.prefix)
 	end
 	if row.chip ~= "" then
 		ui.el(rk .. "c", rk, "span")
@@ -203,7 +193,7 @@ return {
 		ui.el("root", "", "section")
 		ui.classes("root", "fff-root")
 		ui.el("card", "root", "div")
-		ui.classes("card", "fff-card")
+		ui.classes("card", "fff-card fff-z" .. tostring(model.ui_font or 13))
 		ui.el("head", "card", "div")
 		ui.classes("head", "fff-head")
 		ui.el("glass", "head", "span")
