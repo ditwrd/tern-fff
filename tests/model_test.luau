@@ -219,6 +219,27 @@ do
 	local entries = collect.collect(cx)
 	check(#entries == 4, "collect keeps every pane in order")
 
+	-- locate() is the cheap path of the focus hook: same pin key and space name as collect()
+	for _, e in entries do
+		local found = collect.locate(cx, e.pane :: number)
+		check(found ~= nil, "locate finds pane " .. tostring(e.pane))
+		if found ~= nil then
+			eq(found.key, model.pin_key(e), "locate key matches collect for pane " .. tostring(e.pane))
+			eq(found.session_name, e.session_name, "locate space matches collect for pane " .. tostring(e.pane))
+		end
+	end
+	check(collect.locate(cx, 99) == nil, "locate: unknown pane is nil")
+	cx.hosts = {
+		list = function(_self: any): { any }
+			return { { kind = "ssh", name = "box", state = "connected", panes = { 3 } } }
+		end,
+	}
+	local remote = collect.locate(cx, 3)
+	check(remote ~= nil and remote.session_name == "box · Work", "locate prefixes a remote host's space")
+	local remote_entries = collect.collect(cx)
+	check(remote ~= nil and remote.key == model.pin_key(remote_entries[3]), "locate key matches collect for a remote pane")
+	cx.hosts = nil
+
 	local running = entries[1]
 	eq(running.command, "nvim a.txt", "running line is the command")
 	check(running.busy and running.at_prompt == false, "running pane is busy, not at prompt")

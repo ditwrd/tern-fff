@@ -209,8 +209,12 @@ function M.detail(e: Entry): string
 end
 
 -- Stable across restarts: session name and cwd, not ids.
+function M.key_of(session_name: string, cwd: string): string
+	return session_name .. "\t" .. cwd
+end
+
 function M.pin_key(e: Entry): string
-	return e.session_name .. "\t" .. e.cwd
+	return M.key_of(e.session_name, e.cwd)
 end
 
 -- Last path component; trailing slashes ignored. "/" gives "".

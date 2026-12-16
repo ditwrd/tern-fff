@@ -639,22 +639,17 @@ end
 -- recency and makes the pane focused before it the jump-back target. Panes that
 -- are not listed (parked, floating) are skipped.
 local function on_focus(ev: any, cx: any)
-	local entry: model.Entry? = nil
-	for _, e in collect.collect(cx) do
-		if e.pane == ev.pane then
-			entry = e
-		end
-	end
-	if entry == nil then
+	local found = collect.locate(cx, ev.pane)
+	if found == nil then
 		return
 	end
-	local key = model.pin_key(entry)
+	local key = found.key
 	local last = last_focused
 	if last ~= nil and last.pane ~= ev.pane then
 		state.set_previous(last.pane, last.key)
 	end
 	last_focused = { pane = ev.pane, key = key }
-	state.note_focus(key, entry.session_name)
+	state.note_focus(key, found.session_name)
 end
 
 tern.on("focus", function(ev: any, cx: any)

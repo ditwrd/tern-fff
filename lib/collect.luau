@@ -106,6 +106,16 @@ local function last_status_of(pane: any): number?
 	return status
 end
 
+-- A remote space is named "<host> · <space>" so it never merges with a local or
+-- other-host space of the same name.
+local function space_name(session: any, host: string?): string
+	local space = if session then text(session.name) else ""
+	if host ~= nil then
+		return if space ~= "" then host .. " · " .. space else host
+	end
+	return space
+end
+
 -- Order: sessions() order, then tab position, then pane order. Panes whose tab or
 -- session is unknown come last, in pane order.
 function M.collect(cx: any): { model.Entry }
@@ -134,13 +144,7 @@ function M.collect(cx: any): { model.Entry }
 			local tab = tab_by_id[pane.tab]
 			local session = if tab then session_by_id[tab.session] else nil
 
-			-- A remote space is named "<host> · <space>" so it never merges with a
-			-- local or other-host space of the same name.
-			local space = if session then text(session.name) else ""
-			local host = remote[pane.pane]
-			if host ~= nil then
-				space = if space ~= "" then host .. " · " .. space else host
-			end
+			local space = space_name(session, remote[pane.pane])
 
 			local launched = launch[pane.pane]
 			local entry: model.Entry = {
@@ -208,6 +212,37 @@ function M.current_session(cx: any): number?
 		end
 	end
 	return nil
+end
+
+-- Cheap lookup for the focus hook, which fires on every focus change. Returns
+-- the pane's pin key and space name, or nil for a pane that is unknown, parked
+-- or floating. Reads one pane, its tab and its session; unlike collect() it
+-- builds no other entries, skips agents:list() and sorts nothing.
+function M.locate(cx: any, pane_id: number): { key: string, session_name: string }?
+	local found: any = nil
+	for _, pane in ipairs(cx.session:panes() :: { any }) do
+		if pane.pane == pane_id then
+			found = pane
+			break
+		end
+	end
+	if found == nil or not is_target(found) then
+		return nil
+	end
+	local session: any = nil
+	for _, tab in ipairs(cx.session:tabs() :: { any }) do
+		if tab.id == found.tab then
+			for _, s in ipairs(cx.session:sessions() :: { any }) do
+				if s.id == tab.session then
+					session = s
+				end
+			end
+			break
+		end
+	end
+	local remote = remote_host_of(cx)
+	local space = space_name(session, remote[pane_id])
+	return { key = model.key_of(space, text(found.cwd)), session_name = space }
 end
 
 return M
