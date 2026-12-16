@@ -11,6 +11,7 @@
 	align-items: flex-start;
 	padding-top: 12vh;
 	background: var(--dim, rgba(0, 0, 0, 0.3));
+	backdrop-filter: blur(3px);
 	font-family: var(--sans, system-ui, sans-serif);
 	font-size: 13px;
 	line-height: 1.35;
@@ -24,10 +25,12 @@
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	border-radius: var(--r-panel, 14px);
+	border-radius: 16px;
 	border: 1px solid var(--l3, rgba(127, 127, 127, 0.3));
 	background: var(--bg-4, #fff);
-	box-shadow: 0 18px 48px color-mix(in srgb, #000 24%, transparent);
+	box-shadow:
+		0 1px 0 color-mix(in srgb, #fff 40%, transparent) inset,
+		0 24px 64px color-mix(in srgb, #000 30%, transparent);
 }
 
 /* Zoom. A window mount sits outside Tern's zoomed regions, so the card scales
@@ -71,7 +74,7 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	height: 44px;
+	height: 48px;
 	box-sizing: border-box;
 	padding: 0 12px;
 	border-bottom: 1px solid var(--l2, rgba(127, 127, 127, 0.22));
@@ -79,8 +82,8 @@
 .fff-root .fff-search::before {
 	content: "⌕";
 	display: inline-block;
-	font-size: 16px;
-	color: var(--t3, #8a8a92);
+	font-size: 17px;
+	color: var(--accent, #3d6fff);
 }
 .fff-root .fff-input {
 	flex: 1 1 auto;
@@ -89,15 +92,18 @@
 	outline: none;
 	background: transparent;
 	font: inherit;
-	font-size: 15px;
+	font-size: 16px;
 	color: var(--t1, #1b1c20);
 	padding: 0;
 }
 .fff-root .fff-input::placeholder { color: var(--t4, #999); }
 .fff-root .fff-count {
 	flex: 0 0 auto;
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: var(--l1, rgba(127, 127, 127, 0.1));
 	font-family: var(--mono, ui-monospace, monospace);
-	font-size: 11px;
+	font-size: 10.5px;
 	color: var(--t3, #8a8a92);
 	font-variant-numeric: tabular-nums;
 }
@@ -150,8 +156,15 @@
 	white-space: nowrap;
 	cursor: default;
 }
-.fff-root .fff-group { margin-top: 6px; }
-.fff-root .fff-group:first-child { margin-top: 0; }
+.fff-root .fff-group { margin-top: 8px; }
+.fff-root .fff-group:first-child { margin-top: 2px; }
+.fff-root .fff-group::after {
+	content: "";
+	flex: 1 1 auto;
+	height: 1px;
+	margin-left: 10px;
+	background: var(--l2, rgba(127, 127, 127, 0.22));
+}
 .fff-root .fff-name {
 	min-width: 0;
 	overflow: hidden;
@@ -193,7 +206,7 @@
 .fff-root .fff-row:hover { background: var(--l1, rgba(127, 127, 127, 0.1)); }
 .fff-root .fff-sel,
 .fff-root .fff-sel:hover {
-	background: var(--l2, rgba(127, 127, 127, 0.22));
+	background: color-mix(in srgb, var(--accent, #3d6fff) 13%, transparent);
 }
 .fff-root .fff-sel::before {
 	content: "";
@@ -269,7 +282,10 @@
 /* Match highlight: accent colour and semibold, no block background */
 .fff-root .fff-hit {
 	color: var(--accent-ink, var(--accent, #2448c4));
-	font-weight: 600;
+	font-weight: 700;
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 2px;
 }
 
 /* Muted secondary line; a single line that ellipsises */
@@ -366,14 +382,15 @@
 	display: inline-block;
 	min-width: 16px;
 	padding: 0 5px;
-	line-height: 16px;
+	line-height: 15px;
 	text-align: center;
 	font-family: var(--mono, ui-monospace, monospace);
 	font-size: 10.5px;
 	color: var(--t2, #55575f);
 	background: var(--l1, rgba(127, 127, 127, 0.1));
 	border: 1px solid var(--l3, rgba(127, 127, 127, 0.3));
-	border-radius: var(--r-chip, 6px);
+	border-bottom-width: 2px;
+	border-radius: 5px;
 }
 
 /* Footer hints */
