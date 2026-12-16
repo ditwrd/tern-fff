@@ -113,8 +113,8 @@
 	scrollbar-width: thin;
 }
 
-/* Gutter: 2ch wide in the mono face, so leaf and header connectors share one
- * column. Holds the busy dot. */
+/* Gutter: 2ch wide in the mono face, the first column of every row. Holds the
+ * busy dot; depth classes below indent it. */
 .fff-root .fff-gut {
 	flex: 0 0 2ch;
 	width: 2ch;
