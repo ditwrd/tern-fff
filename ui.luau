@@ -193,6 +193,9 @@ local function sync(ui: any, model: any)
 			render_header(ui, rk, row)
 		else
 			render_row(ui, rk, row, i == model.selected)
+			if i == model.selected then
+				ui.scroll_into_view(rk, "nearest")
+			end
 		end
 	end
 end
