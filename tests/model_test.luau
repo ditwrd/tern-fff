@@ -81,7 +81,8 @@ end
 -- label
 do
 	eq(model.label(pane({}), HOME), "Work › Shell · ~/projects/personal/tern-fff", "label full")
-	eq(model.label(pane({}), HOME, true), "Shell · ~/projects/personal/tern-fff", "label hides session when grouped")
+	eq(model.label(pane({}), HOME, true), "~/projects/personal/tern-fff", "label drops session and tab in tree")
+	eq(model.label(pane({ cwd = "", program = "vim" }), HOME, true), "vim", "label in tree falls back to program")
 	eq(
 		model.label(pane({ session_name = "" }), HOME),
 		"Shell · ~/projects/personal/tern-fff",

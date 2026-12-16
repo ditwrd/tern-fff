@@ -59,6 +59,25 @@
 }
 .fff-root .fff-group:first-child { margin-top: 2px; }
 .fff-root .fff-group .fff-detail { margin: 0; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.fff-root .fff-tab {
+ display: flex;
+ align-items: baseline;
+ gap: 6px;
+ margin: 2px 0 0 0;
+ padding: 3px 10px;
+ list-style: none;
+ white-space: nowrap;
+ overflow: hidden;
+ font-size: 13px;
+ font-weight: 600;
+ color: var(--t2, #555);
+}
+.fff-root .fff-tree {
+ flex: none;
+ white-space: pre;
+ font-family: var(--mono, ui-monospace, Menlo, monospace);
+ color: var(--t4, #999);
+}
 .fff-root .fff-current {
 	margin-left: auto;
 	padding: 1px 7px;

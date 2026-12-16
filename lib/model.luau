@@ -89,8 +89,8 @@ function M.haystack(e: Entry, home: string?): string
 	return string.lower(table.concat(parts, " "))
 end
 
--- Row label: "<session> › <tab> · <~/short/cwd>", empty parts dropped. Dir entries: "<~path>".
-function M.label(e: Entry, home: string?, hide_session: boolean?): string
+-- Row label: "<session> › <tab> · <~/short/cwd>", empty parts dropped. With `in_tree`, the tree lines already show the session and tab, so only the cwd (or program) is left. Dir entries: "<~path>".
+function M.label(e: Entry, home: string?, in_tree: boolean?): string
 	local loc = ""
 	if e.cwd ~= "" then
 		loc = M.truncate_left(M.tilde(e.cwd, home), LABEL_CWD_MAX)
@@ -99,9 +99,11 @@ function M.label(e: Entry, home: string?, hide_session: boolean?): string
 		return loc
 	end
 	local head: { string } = {}
-	for i, s in ipairs({ e.session_name, e.tab_title }) do
-		if s ~= "" and not (i == 1 and hide_session == true) then
-			table.insert(head, s)
+	if in_tree ~= true then
+		for _, s in ipairs({ e.session_name, e.tab_title }) do
+			if s ~= "" then
+				table.insert(head, s)
+			end
 		end
 	end
 	local left = table.concat(head, " › ")

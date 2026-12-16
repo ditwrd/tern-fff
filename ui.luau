@@ -2,15 +2,17 @@
 -- Picker view for fff-nav. The window half owns all state. This file renders
 -- the model it receives and forwards input back as events. Selectable row keys
 -- are the row's index in the picker's visible list, and that index is the click
--- payload. Group header rows are never bound, so clicks on them do nothing.
+-- payload. Header and tab rows are never bound, so clicks on them do nothing.
 type Seg = { text: string, hit: boolean }
 type Row = {
 	key: string,
 	glyph: string,
+	prefix: string,
 	segs: { Seg },
 	detail: string,
 	more: boolean,
 	header: boolean,
+	tab: boolean,
 	current: boolean,
 }
 
@@ -19,7 +21,12 @@ local row_keys: { string } = {}
 
 local function render_header(ui: any, rk: string, row: Row)
 	ui.el(rk, "list", "li")
-	ui.classes(rk, "fff-group")
+	ui.classes(rk, if row.tab then "fff-tab" else "fff-group")
+	if row.prefix ~= "" then
+		ui.el(rk .. "p", rk, "span")
+		ui.classes(rk .. "p", "fff-tree")
+		ui.text(rk .. "p", row.prefix)
+	end
 	ui.el(rk .. "n", rk, "span")
 	ui.text(rk .. "n", row.segs[1].text)
 	ui.el(rk .. "c", rk, "span")
@@ -40,6 +47,11 @@ local function render_row(ui: any, rk: string, row: Row, selected: boolean)
 		payloads[rk] = row.key
 		ui.classes(rk, if selected then "fff-row fff-sel" else "fff-row")
 		ui.bind(rk, "click")
+	end
+	if row.prefix ~= "" then
+		ui.el(rk .. "p", rk, "span")
+		ui.classes(rk .. "p", "fff-tree")
+		ui.text(rk .. "p", row.prefix)
 	end
 	ui.el(rk .. "g", rk, "span")
 	ui.classes(rk .. "g", "fff-glyph")
@@ -73,7 +85,7 @@ local function sync(ui: any, model: any)
 	for i, row in rows do
 		local rk = "r" .. row.key
 		table.insert(row_keys, rk)
-		if row.header then
+		if row.header or row.tab then
 			render_header(ui, rk, row)
 		else
 			render_row(ui, rk, row, i == model.selected)

@@ -1,7 +1,7 @@
 --!strict
 -- fff-nav window half: palette commands and the live picker. The picker
 -- matches every terminal pane by cwd, plus directories when the query has
--- fuzzy text or a `/` filter. Rows are grouped by space unless the config
+-- fuzzy text or a `/` filter. Rows form a tree (space, tab, pane) unless the config
 -- turns `group` off. A focus hook records every focus change, so recency
 -- follows native navigation too.
 local collect = require("./lib/collect")
@@ -10,6 +10,7 @@ local focus = require("./lib/focus")
 local helper = require("./lib/helper")
 local match = require("./lib/match")
 local model = require("./lib/model")
+local tree = require("./lib/tree")
 local state = require("./lib/state")
 
 local MOUNT = "fff-nav"
@@ -26,15 +27,18 @@ local DIR_GROUP = "\0dir"
 
 export type Seg = { text: string, hit: boolean }
 
--- One picker row as ui.luau renders it. Header rows name a space group and
--- are not selectable. Selectable rows use their visible index as `key`.
+-- One picker row as ui.luau renders it. Header rows name a space group and tab
+-- rows name a tab; both are not selectable. Selectable rows use their visible
+-- index as `key`. `prefix` is the tree connector, drawn apart from the label.
 export type Row = {
 	key: string,
 	glyph: string,
+	prefix: string,
 	segs: { Seg },
 	detail: string,
 	more: boolean,
 	header: boolean,
+	tab: boolean,
 	current: boolean,
 }
 
@@ -53,6 +57,7 @@ type Picker = {
 	dir_rows: { model.Entry },
 	flat: { model.Entry },
 	visible: { model.Entry },
+	lines: { tree.Line },
 	shown_group: string?,
 	mounted: boolean,
 	dir_error_shown: boolean,
@@ -109,28 +114,13 @@ local function group_label(e: model.Entry): string
 	return e.session_name
 end
 
--- Stable grouping: groups in order of first appearance, rows keep their
--- order. Pane hits come before dirs in the input, so the Directories group
--- lands last.
-local function group_entries(list: { model.Entry }): { model.Entry }
-	local order: { string } = {}
-	local buckets: { [string]: { model.Entry } } = {}
-	for _, e in list do
-		local id = group_id(e)
-		local bucket = buckets[id]
-		if bucket == nil then
-			bucket = {}
-			buckets[id] = bucket
-			table.insert(order, id)
-		end
-		table.insert(bucket, e)
+-- Tab of a pane entry, unique across sessions. Dirs and panes without a tab
+-- have none, so they sit directly under their space group.
+local function tab_key(e: model.Entry): string?
+	if e.kind == "dir" or e.tab == nil then
+		return nil
 	end
-	local out: { model.Entry } = {}
-	for _, id in order do
-		local bucket = buckets[id]
-		table.move(bucket, 1, #bucket, #out + 1, out)
-	end
-	return out
+	return tostring(e.session) .. ":" .. tostring(e.tab)
 end
 
 -- Splits a label into plain and matched spans. Helper indices address
@@ -165,60 +155,83 @@ local function segments(label: string, fuzzy: string): { Seg }
 	return segs
 end
 
--- Builds the rows for ui.luau. With grouping on, a header row precedes each
--- space group. `selected` indexes `rows`, so it counts header rows too.
+-- Builds the rows for ui.luau from the tree lines. With grouping on, each space
+-- gets a header row, each tab a tab row, and panes are leaves under them.
+-- `selected` indexes `rows`, so it counts header and tab rows too.
 local function build_model(p: Picker): Model
 	local pins = state.pins()
-	local counts: { [string]: number } = {}
-	for _, e in p.visible do
-		local id = group_id(e)
-		counts[id] = (counts[id] or 0) + 1
-	end
 	local rows: { Row } = {}
 	local selected_row = 1
-	local last_id: string? = nil
-	for i, e in p.visible do
-		local id = group_id(e)
-		if p.dir_cfg.group and id ~= last_id then
-			last_id = id
+	for _, line in p.lines do
+		local e = p.visible[line.first]
+		if line.kind == "header" then
 			table.insert(rows, {
 				key = "h" .. tostring(#rows + 1),
 				glyph = "",
+				prefix = "",
 				segs = tern.json.array({ { text = group_label(e), hit = false } }),
-				detail = tostring(counts[id]),
+				detail = tostring(line.count),
 				more = false,
 				header = true,
-				current = id == p.shown_group,
+				tab = false,
+				current = group_id(e) == p.shown_group,
+			})
+		elseif line.kind == "tab" then
+			local focused_here = false
+			for j = line.first, line.first + line.count - 1 do
+				if p.visible[j].focused then
+					focused_here = true
+				end
+			end
+			local detail = ""
+			if line.count > 1 then
+				detail = string.format("%d panes", line.count)
+			end
+			table.insert(rows, {
+				key = "t" .. tostring(#rows + 1),
+				glyph = "",
+				prefix = line.prefix,
+				segs = tern.json.array({ { text = e.tab_title, hit = false } }),
+				detail = detail,
+				more = false,
+				header = false,
+				tab = true,
+				current = focused_here,
+			})
+		else
+			if line.first == p.selected then
+				selected_row = #rows + 1
+			end
+			local glyph = ""
+			if pins[model.pin_key(e)] == true then
+				glyph = "★"
+			elseif e.focused then
+				glyph = "●"
+			end
+			table.insert(rows, {
+				key = tostring(line.first),
+				glyph = glyph,
+				prefix = line.prefix,
+				segs = tern.json.array(segments(model.label(e, p.home, p.dir_cfg.group), p.parsed.fuzzy)),
+				detail = model.detail(e),
+				more = false,
+				header = false,
+				tab = false,
+				current = false,
 			})
 		end
-		if i == p.selected then
-			selected_row = #rows + 1
-		end
-		local glyph = ""
-		if pins[model.pin_key(e)] == true then
-			glyph = "★"
-		elseif e.focused then
-			glyph = "●"
-		end
-		table.insert(rows, {
-			key = tostring(i),
-			glyph = glyph,
-			segs = tern.json.array(segments(model.label(e, p.home, p.dir_cfg.group), p.parsed.fuzzy)),
-			detail = model.detail(e),
-			more = false,
-			header = false,
-			current = false,
-		})
 	end
 	local total = #p.pane_hits + #p.dir_rows
 	if total > #p.visible then
 		table.insert(rows, {
 			key = "more",
 			glyph = "",
+			prefix = "",
 			segs = tern.json.array({ { text = string.format("%d more...", total - #p.visible), hit = false } }),
 			detail = "",
 			more = true,
 			header = false,
+			tab = false,
 			current = false,
 		})
 	end
@@ -232,7 +245,8 @@ local function push(p: Picker)
 end
 
 -- Pane hits first, then directories, capped at MAX_SHOWN. `flat` keeps rank
--- order. `visible` is the list shown, regrouped by space when grouping is on.
+-- order. `visible` is the list shown, in tree order when grouping is on, and
+-- `lines` lays it out as headers, tabs and leaves.
 local function rebuild_visible(p: Picker)
 	local combined: { model.Entry } = {}
 	for _, h in p.pane_hits do
@@ -246,11 +260,17 @@ local function rebuild_visible(p: Picker)
 		flat[i] = combined[i]
 	end
 	p.flat = flat
-	if p.dir_cfg.group then
-		p.visible = group_entries(flat)
-	else
-		p.visible = flat
+	local items: { tree.Item } = {}
+	for i, e in flat do
+		items[i] = { group = group_id(e), tab = tab_key(e) }
 	end
+	local order, lines = tree.layout(items, p.dir_cfg.group)
+	local visible: { model.Entry } = {}
+	for i, idx in order do
+		visible[i] = flat[idx]
+	end
+	p.visible = visible
+	p.lines = lines
 	if p.selected > #p.visible then
 		p.selected = math.max(1, #p.visible)
 	end
@@ -332,7 +352,7 @@ local function refresh(p: Picker, value: string)
 	schedule_dirs(p, my)
 end
 
--- Moves over visible entries only, so header rows are skipped.
+-- Moves over visible entries only, so header and tab rows are skipped.
 local function move(p: Picker, delta: number)
 	local n = #p.visible
 	if n == 0 then
@@ -442,6 +462,7 @@ local function open(cx: any)
 		dir_rows = {},
 		flat = {},
 		visible = {},
+		lines = {},
 		shown_group = shown,
 		mounted = false,
 		dir_error_shown = false,
