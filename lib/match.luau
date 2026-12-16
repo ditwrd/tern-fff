@@ -16,6 +16,7 @@
 -- for ASCII only.
 local model = require("./model")
 local helper = require("./helper")
+local once = require("./once")
 
 local M = {}
 M.NOT_INSTALLED = "helper not installed"
@@ -334,9 +335,9 @@ function M.rank(
 		slots[i] = { entry = e, text = model.haystack(e, opts.home) }
 	end
 
-	local done = false
+	local job = once.new()
 	local function deliver(list: { Scored }, info: Info)
-		done = true
+		once.settle(job)
 		cb(to_hits(list, limit), info)
 	end
 	local function fall_back(reason: string)
@@ -364,7 +365,7 @@ function M.rank(
 	local maps: { TokenMap } = {}
 	local pending = #tokens
 	local function on_result(ti: number, tok: string, result: ProcessResult)
-		if done then
+		if once.is_settled(job) then
 			return
 		end
 		if result.timed_out then
@@ -391,7 +392,7 @@ function M.rank(
 	-- Once cb has run, a failure must surface, not trigger a second cb.
 	local ok, err = pcall(function()
 		for ti, tok in tokens do
-			if done then
+			if once.is_settled(job) then
 				return
 			end
 			local body = host().json.encode({
@@ -406,7 +407,7 @@ function M.rank(
 		end
 	end)
 	if not ok then
-		if done then
+		if once.is_settled(job) then
 			error(err, 0)
 		end
 		fall_back("helper unavailable: " .. tostring(err))

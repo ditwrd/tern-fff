@@ -14,6 +14,7 @@ local match = require("./lib/match")
 local model = require("./lib/model")
 local tree = require("./lib/tree")
 local state = require("./lib/state")
+local once = require("./lib/once")
 
 local MOUNT = "fff-nav"
 local MAX_SHOWN = 200
@@ -78,14 +79,15 @@ type Picker = {
 	visible: { model.Entry },
 	lines: { tree.Line },
 	phase: Phase,
-	dir_error_shown: boolean,
+	dir_error: once.Latch, -- settles on the first directory-search error toast
 	ui_font: number, -- Tern UI font size in px; 13 is the design size
 }
 
 -- Toasts raised from callbacks that carry no cx. The next event handler
 -- that does have a cx flushes them.
 local pending: { Toast } = {}
-local fallback_shown = false
+-- One-time notices, each a pending -> settled latch per plugin load.
+local fallback_notice = once.new()
 local active: Picker? = nil
 -- Pane focused last. A native focus change sets it as the jump-back target.
 local last_focused: { pane: number, key: string }? = nil
@@ -440,8 +442,7 @@ local function schedule_dirs(p: Picker, my: number)
 		if p.seq ~= my then
 			return
 		end
-		if err ~= nil and helper.path() ~= nil and not p.dir_error_shown then
-			p.dir_error_shown = true
+		if err ~= nil and helper.path() ~= nil and once.settle(p.dir_error) then
 			table.insert(pending, { level = "warning", text = DIR_ERROR_TEXT, sub = err })
 		end
 		p.dir_rows = match.filter(dirs.merge(p.entries, found), parsed, p.home)
@@ -463,8 +464,7 @@ local function refresh(p: Picker, value: string)
 		ctx_for_rank(p.entries),
 		{ limit = math.max(#p.entries, 1), home = p.home },
 		function(hits: { match.Hit }, info: match.Info)
-			if info.fallback and info.reason ~= match.NOT_INSTALLED and not fallback_shown then
-				fallback_shown = true
+			if info.fallback and info.reason ~= match.NOT_INSTALLED and once.settle(fallback_notice) then
 				table.insert(pending, { level = "info", text = FALLBACK_TEXT, sub = info.reason })
 			end
 			if p.seq ~= my then
@@ -539,7 +539,7 @@ local function on_event(p: Picker, ev: any, cx: any)
 	flush(cx)
 end
 
-local helper_notified = false
+local helper_notice = once.new()
 
 local function helper_failed_text(reason: string): string
 	return "fff-nav: helper download failed (" .. string.sub(reason, 1, 120) .. "); using built-in matcher"
@@ -548,10 +548,9 @@ end
 -- Runs when a helper download settles. Success re-ranks an open picker onto the
 -- helper. Failure toasts once per plugin load.
 local function on_helper(path: string?, err: string?, cx: any?)
-	if helper_notified then
+	if not once.settle(helper_notice) then
 		return
 	end
-	helper_notified = true
 	if path ~= nil then
 		table.insert(pending, { level = "info", text = HELPER_READY_TEXT })
 		if active ~= nil and active.phase == "open" then
@@ -602,7 +601,7 @@ local function open(cx: any)
 		visible = {},
 		lines = {},
 		phase = "opening",
-		dir_error_shown = false,
+		dir_error = once.new(),
 		ui_font = ui_font_size(cx),
 	}
 	active = p

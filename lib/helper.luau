@@ -7,6 +7,8 @@
 -- its SHA-256 against the digest pinned in PINS, extracts it and moves it into
 -- the cache. Every step runs in a process callback: timers do not fire while
 -- the UI is idle (notes/live-verify.md).
+local once = require("./once")
+
 local M = {}
 
 local HELPER_VERSION = "0.1.0"
@@ -198,7 +200,7 @@ end
 -- Runs one install. Each step continues in the process callback of the one
 -- before; `fail` cleans the temp dir and ends the attempt once.
 local function install(h: Host)
-	local finished = false
+	local attempt = once.new()
 	local tmp = ""
 	local asset = ""
 	local tar_path = ""
@@ -206,10 +208,9 @@ local function install(h: Host)
 	local bin_tmp = ""
 
 	local function fail(reason: string, cx: any?)
-		if finished then
+		if not once.settle(attempt) then
 			return
 		end
-		finished = true
 		if tmp ~= "" then
 			pcall(h.fs.remove, tmp)
 		end
@@ -218,7 +219,7 @@ local function install(h: Host)
 
 	local function run(argv: { string }, opts: ProcOpts, k: Cont)
 		local ok, err = pcall(h.process.run, argv, opts, function(r: ProcessResult, cx: any?)
-			if not finished then
+			if not once.is_settled(attempt) then
 				k(r, cx)
 			end
 		end)
@@ -241,7 +242,7 @@ local function install(h: Host)
 	end
 
 	local function step_done(cx: any?)
-		finished = true
+		once.settle(attempt)
 		pcall(h.fs.remove, tmp)
 		finish(final, nil, cx)
 	end
