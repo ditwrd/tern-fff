@@ -240,6 +240,17 @@ do
 	check(remote ~= nil and remote.key == model.pin_key(remote_entries[3]), "locate key matches collect for a remote pane")
 	cx.hosts = nil
 
+	local base_panes = cx.session.panes
+	cx.session.panes = function(_self: any): { any }
+		return {
+			{ pane = 7, tab = 10, cwd = "/a", parked = true, floating = false },
+			{ pane = 8, tab = 10, cwd = "/b", parked = false, floating = true },
+		}
+	end
+	check(collect.locate(cx, 7) == nil, "locate: parked pane is nil")
+	check(collect.locate(cx, 8) == nil, "locate: floating pane is nil")
+	cx.session.panes = base_panes
+
 	local running = entries[1]
 	eq(running.command, "nvim a.txt", "running line is the command")
 	check(running.busy and running.at_prompt == false, "running pane is busy, not at prompt")
