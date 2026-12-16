@@ -112,6 +112,9 @@ return {
 		ui.el("list", "card", "ul")
 		ui.classes("list", "fff-list")
 		sync(ui, model)
+		ui.after(0, function(u: any)
+			u.focus("q")
+		end, "q")
 	end,
 	update = function(ui: any, model: any)
 		sync(ui, model)
