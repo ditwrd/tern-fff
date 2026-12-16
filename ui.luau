@@ -216,6 +216,7 @@ return {
 		ui.shortcut("q", "ctrl+b", "ctrlb", { label = "Pin/unpin selected terminal", category = "fff-nav" })
 		ui.el("count", "head", "span")
 		ui.classes("count", "fff-count")
+		ui.attr("count", "aria-live", "polite")
 		ui.el("list", "card", "ul")
 		ui.attr("list", "role", "listbox")
 		ui.attr("list", "aria-label", "Terminals")
