@@ -226,8 +226,8 @@ do
 	canned["helper-ok"] = {
 		hits = {
 			{ id = "p:1", score = 10, indices = { 0, 1 }, exact = false },
-			{ id = "p:2", score = 50, indices = { 3 }, exact = true },
-			{ id = "p:3", score = 10, indices = { 0 }, exact = false },
+			{ id = "p:2", score = 50, indices = { 3, 4 }, exact = true },
+			{ id = "p:3", score = 10, indices = { 0, 1 }, exact = false },
 		},
 	}
 	local seen_argv: { string } = {}
@@ -257,8 +257,8 @@ do
 	-- pinned beats a higher score
 	canned["helper-pin"] = {
 		hits = {
-			{ id = "p:1", score = 10, indices = { 0 }, exact = false },
-			{ id = "p:2", score = 50, indices = { 0 }, exact = false },
+			{ id = "p:1", score = 10, indices = { 0, 1 }, exact = false },
+			{ id = "p:2", score = 50, indices = { 0, 1 }, exact = false },
 		},
 	}
 	match._set_runner(function(_argv, _opts, cb)
@@ -347,9 +347,9 @@ do
 	-- b was focused most recently: 25 + the pane boost beats a never-visited 30
 	canned["recency-pane"] = {
 		hits = {
-			{ id = "p:1", score = 30, indices = { 0 }, exact = false },
-			{ id = "p:2", score = 25, indices = { 0 }, exact = false },
-			{ id = "p:3", score = 5, indices = { 0 }, exact = false },
+			{ id = "p:1", score = 30, indices = { 0, 1 }, exact = false },
+			{ id = "p:2", score = 25, indices = { 0, 1 }, exact = false },
+			{ id = "p:3", score = 5, indices = { 0, 1 }, exact = false },
 		},
 	}
 	match._set_runner(function(_argv, _opts, cb)
@@ -362,8 +362,8 @@ do
 	-- a much stronger match still wins over the boost
 	canned["recency-strong"] = {
 		hits = {
-			{ id = "p:1", score = 100, indices = { 0 }, exact = false },
-			{ id = "p:2", score = 25, indices = { 0 }, exact = false },
+			{ id = "p:1", score = 100, indices = { 0, 1 }, exact = false },
+			{ id = "p:2", score = 25, indices = { 0, 1 }, exact = false },
 		},
 	}
 	match._set_runner(function(_argv, _opts, cb)
@@ -373,18 +373,23 @@ do
 		eq("strong match beats recent pane", hits[1] and hits[1].entry.pane, 1)
 	end)
 
-	-- beta is the most recent space: its pane gets the space boost
-	canned["recency-session"] = {
+	-- equal scores: the most recent space gives no boost, so the lower index wins
+	canned["equal-30"] = {
 		hits = {
-			{ id = "p:1", score = 30, indices = { 0 }, exact = false },
-			{ id = "p:2", score = 15, indices = { 0 }, exact = false },
+			{ id = "p:1", score = 30, indices = { 0, 1 }, exact = false },
+			{ id = "p:2", score = 30, indices = { 0, 1 }, exact = false },
 		},
 	}
 	match._set_runner(function(_argv, _opts, cb)
-		cb({ status = 0, stdout = "recency-session", stderr = "", timed_out = false })
+		cb({ status = 0, stdout = "equal-30", stderr = "", timed_out = false })
 	end)
 	match.rank(entries, "al", { pins = {}, recent = {}, recent_sessions = { beta = 9 } }, { home = "/home/u" }, function(hits, _i)
-		eq("recent space boosts its pane", hits[1] and hits[1].entry.pane, 2)
+		eq("recent space gives no boost", hits[1] and hits[1].entry.pane, 1)
+	end)
+
+	-- equal scores: a recently used pane wins the tie
+	match.rank(entries, "al", { pins = {}, recent = { [model.pin_key(b)] = 9 }, recent_sessions = {} }, { home = "/home/u" }, function(hits, _i)
+		eq("recent pane wins equal score", hits[1] and hits[1].entry.pane, 2)
 	end)
 end
 
@@ -401,6 +406,71 @@ do
 	eq("space order 1 most recent space, index first", got[1] and got[1].entry.pane, 62)
 	eq("space order 2 same space", got[2] and got[2].entry.pane, 63)
 	eq("space order 3 older space", got[3] and got[3].entry.pane, 61)
+end
+
+-- rank: focused pane is demoted, not boosted --------------------------------
+do
+	local f = entry({ pane = 4, session_name = "alpha", cwd = "/w/f", focused = true, index = 1 })
+	local b = entry({ pane = 2, session_name = "beta", cwd = "/w/b", index = 2 })
+	local entries = { f, b }
+
+	canned["focus-equal"] = {
+		hits = {
+			{ id = "p:4", score = 30, indices = { 0, 1 }, exact = false },
+			{ id = "p:2", score = 30, indices = { 0, 1 }, exact = false },
+		},
+	}
+	canned["focus-strong"] = {
+		hits = {
+			{ id = "p:4", score = 60, indices = { 0, 1 }, exact = false },
+			{ id = "p:2", score = 25, indices = { 0, 1 }, exact = false },
+		},
+	}
+	local got: { match.Hit } = {}
+	match._set_runner(function(_argv, _opts, cb)
+		cb({ status = 0, stdout = "focus-equal", stderr = "", timed_out = false })
+	end)
+	match.rank(entries, "al", { pins = {}, recent = {}, recent_sessions = {} }, { home = "/home/u" }, function(hits, _i)
+		got = hits
+	end)
+	eq("focused demoted below equal score", got[1] and got[1].entry.pane, 2)
+	eq("focused pane still listed", got[2] and got[2].entry.pane, 4)
+
+	match._set_runner(function(_argv, _opts, cb)
+		cb({ status = 0, stdout = "focus-strong", stderr = "", timed_out = false })
+	end)
+	match.rank(entries, "al", { pins = {}, recent = {}, recent_sessions = {} }, { home = "/home/u" }, function(hits, _i)
+		got = hits
+	end)
+	eq("strong focused match still wins", got[1] and got[1].entry.pane, 4)
+end
+
+-- rank: fuzzy queries rank globally across spaces and hosts -----------------
+do
+	local s1 = entry({ pane = 1, session_name = "alpha", cwd = "/g/1", focused = true, index = 0 })
+	local s2 = entry({ pane = 2, session_name = "beta", cwd = "/g/2", index = 1 })
+	local s3 = entry({ pane = 3, session_name = "gamma", cwd = "/g/3", index = 2 })
+	local r1 = entry({ pane = 4, session_name = "devbox · work", cwd = "/g/4", index = 3 })
+	canned["global"] = {
+		hits = {
+			{ id = "p:1", score = 30, indices = { 0 }, exact = false },
+			{ id = "p:2", score = 40, indices = { 0 }, exact = false },
+			{ id = "p:3", score = 30, indices = { 0 }, exact = false },
+			{ id = "p:4", score = 35, indices = { 0 }, exact = false },
+		},
+	}
+	match._set_runner(function(_argv, _opts, cb)
+		cb({ status = 0, stdout = "global", stderr = "", timed_out = false })
+	end)
+	local got: { match.Hit } = {}
+	match.rank({ s1, s2, s3, r1 }, "g", { pins = {}, recent = {}, recent_sessions = { alpha = 9 } }, { home = "/home/u" }, function(hits, _i)
+		got = hits
+	end)
+	eq("global count", #got, 4)
+	eq("global 1 best score anywhere", got[1] and got[1].entry.pane, 2)
+	eq("global 2 remote host", got[2] and got[2].entry.pane, 4)
+	eq("global 3 equal score, not focused", got[3] and got[3].entry.pane, 3)
+	eq("global 4 focused last", got[4] and got[4].entry.pane, 1)
 end
 
 if failures == 0 then
