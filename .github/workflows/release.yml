@@ -2,6 +2,13 @@ name: Release
 
 # Tag pushes only. There is deliberately no workflow_dispatch: a release must
 # come from a tag that matches helper/Cargo.toml.
+#
+# Release sequence (maintainers):
+#   1. Bump version in helper/Cargo.toml.
+#   2. Tag vX.Y.Z and push it. The build jobs run; publish waits for approval.
+#   3. Approve the `release` environment deployment.
+#   4. Run `gh attestation verify` on each tarball of the release.
+#   5. Commit the new HELPER_VERSION and PINS in lib/helper.luau, copied from the release's SHA256SUMS.
 on:
   push:
     tags: ['v*']
@@ -26,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check tag, helper version and HELPER_VERSION
+      - name: Check tag against helper version
         id: version
         env:
           TAG: ${{ github.ref_name }}
@@ -41,13 +48,6 @@ jobs:
 
           if [[ "${TAG}" != "v${version}" ]]; then
             echo "::error::tag '${TAG}' must equal 'v${version}' (helper/Cargo.toml version is ${version})" >&2
-            exit 1
-          fi
-
-          expected="local HELPER_VERSION = \"${version}\""
-          if ! grep -Fxq -- "${expected}" lib/helper.luau; then
-            found="$(grep -E '^local HELPER_VERSION' lib/helper.luau || echo '<no HELPER_VERSION line>')"
-            echo "::error file=lib/helper.luau::expected the line '${expected}'; found: ${found}" >&2
             exit 1
           fi
 
