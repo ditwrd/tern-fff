@@ -61,6 +61,7 @@ end
 -- Group and tab header rows. Headers are not bound, so clicks do nothing.
 local function render_header(ui: any, rk: string, row: Row)
 	ui.el(rk, "list", "li")
+	ui.attr(rk, "role", "presentation")
 	ui.classes(rk, (if row.tab then "fff-tab" else "fff-group") .. " fff-d" .. tostring(row.depth))
 	ui.el(rk .. "g", rk, "span")
 	ui.classes(rk .. "g", "fff-gut")
@@ -77,6 +78,7 @@ end
 local function render_row(ui: any, rk: string, row: Row, selected: boolean)
 	ui.el(rk, "list", "li")
 	if row.more then
+		ui.attr(rk, "role", "presentation")
 		ui.classes(rk, "fff-more")
 		ui.el(rk .. "t", rk, "span")
 		ui.text(rk .. "t", row.segs[1].text)
@@ -84,6 +86,8 @@ local function render_row(ui: any, rk: string, row: Row, selected: boolean)
 	end
 	payloads[rk] = row.key
 	ui.classes(rk, (if selected then "fff-row fff-sel" else "fff-row") .. " fff-d" .. tostring(row.depth))
+	ui.attr(rk, "role", "option")
+	ui.attr(rk, "aria-selected", if selected then "true" else "false")
 	ui.bind(rk, "click")
 	ui.el(rk .. "g", rk, "span")
 	ui.classes(rk .. "g", "fff-gut")
@@ -137,6 +141,7 @@ end
 -- query is empty and there are no panes at all.
 local function render_empty(ui: any, query: string)
 	ui.el("empty", "list", "li")
+	ui.attr("empty", "role", "presentation")
 	ui.classes("empty", "fff-empty")
 	add_key("empty")
 	if query == "" then
@@ -145,12 +150,14 @@ local function render_empty(ui: any, query: string)
 	end
 	ui.text("empty", "No matches")
 	ui.el("tiphead", "list", "li")
+	ui.attr("tiphead", "role", "presentation")
 	ui.classes("tiphead", "fff-tiphead")
 	ui.text("tiphead", "Try")
 	add_key("tiphead")
 	for i, tip in ipairs(TIPS) do
 		local tk = "tip" .. tostring(i)
 		ui.el(tk, "list", "li")
+		ui.attr(tk, "role", "presentation")
 		ui.classes(tk, "fff-tip")
 		ui.el(tk .. "k", tk, "span")
 		ui.classes(tk .. "k", "fff-kbd")
@@ -201,6 +208,7 @@ return {
 		ui.el("q", "head", "input")
 		ui.classes("q", "fff-input")
 		ui.attr("q", "placeholder", "terminal name, /cwd, @session, !program")
+		ui.attr("q", "aria-label", "Find a terminal")
 		ui.bind("q", "input")
 		ui.shortcut("q", "up", "up")
 		ui.shortcut("q", "down", "down")
@@ -209,6 +217,8 @@ return {
 		ui.el("count", "head", "span")
 		ui.classes("count", "fff-count")
 		ui.el("list", "card", "ul")
+		ui.attr("list", "role", "listbox")
+		ui.attr("list", "aria-label", "Terminals")
 		ui.classes("list", "fff-list")
 		ui.el("foot", "card", "div")
 		ui.classes("foot", "fff-foot")
