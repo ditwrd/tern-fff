@@ -146,6 +146,7 @@ function M.map_hits(hits: { Hit }): { model.Entry }
 				tab_title = "",
 				program = "",
 				title = "",
+				command = "",
 				focused = false,
 				busy = false,
 				index = i,

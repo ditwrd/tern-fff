@@ -1,12 +1,14 @@
 --!strict
 -- fff-nav window half: palette commands and the live picker. The picker
 -- matches every terminal pane by cwd, plus directories when the query has
--- fuzzy text or a `/` filter. Rows form a tree (space, tab, pane) unless the config
--- turns `group` off. A focus hook records every focus change, so recency
--- follows native navigation too.
+-- fuzzy text or a `/` filter. With an empty query, rows form a tree (space,
+-- tab, pane) unless the config turns `group` off. A query gives one flat list
+-- ranked across every space and host. A focus hook records every focus change,
+-- so recency follows native navigation too.
 local collect = require("./lib/collect")
 local dirs = require("./lib/dirs")
 local focus = require("./lib/focus")
+local kinds = require("./lib/kinds")
 local helper = require("./lib/helper")
 local match = require("./lib/match")
 local model = require("./lib/model")
@@ -32,17 +34,24 @@ export type Seg = { text: string, hit: boolean }
 -- index as `key`. `prefix` is the tree connector, drawn apart from the label.
 export type Row = {
 	key: string,
-	glyph: string,
-	prefix: string,
-	segs: { Seg },
-	detail: string,
+	prefix: string, -- tree connector, "" in flat mode
+	chip: string, -- program name, "dir" for directories, "" when none
+	kind: string, -- kinds.classify tone, "" for group and tab rows
+	segs: { Seg }, -- basename (group or tab title for headers), match-highlighted
+	parent: { Seg }, -- directory part before the basename, may be empty
+	secondary: string, -- muted line from kinds.secondary
+	detail: string, -- group pane count or tab pane count
+	status: string, -- "exit N" or "exited N", "" when none
+	busy: boolean,
+	pinned: boolean,
 	more: boolean,
 	header: boolean,
 	tab: boolean,
-	current: boolean,
+	current: boolean, -- focused pane, or a tab holding it
+	crumb: string, -- session · tab, flat mode only
 }
 
-type Model = { query: string, rows: { Row }, selected: number }
+type Model = { query: string, rows: { Row }, selected: number, shown: number, total: number }
 type Toast = { level: string, text: string, sub: string? }
 
 type Picker = {
@@ -58,7 +67,6 @@ type Picker = {
 	flat: { model.Entry },
 	visible: { model.Entry },
 	lines: { tree.Line },
-	shown_group: string?,
 	mounted: boolean,
 	dir_error_shown: boolean,
 }
@@ -78,14 +86,23 @@ local function flush(cx: any)
 	pending = {}
 end
 
-local function ctx_for_rank(): match.Ctx
+-- Ranking context. The focused pane's key is left out of the recency ranks and
+-- demoted instead, so it does not take a boost for being where the user is.
+local function ctx_for_rank(entries: { model.Entry }): match.Ctx
 	local prev = state.get_previous()
 	local previous_pane: number? = nil
 	if prev ~= nil then
 		previous_pane = prev.pane
 	end
+	local focused_key: string? = nil
+	for _, e in entries do
+		if e.focused then
+			focused_key = model.pin_key(e)
+		end
+	end
 	return {
 		previous_pane = previous_pane,
+		focused_key = focused_key,
 		pins = state.pins(),
 		recent = state.recent(),
 		recent_sessions = state.recent_sessions(),
@@ -155,11 +172,84 @@ local function segments(label: string, fuzzy: string): { Seg }
 	return segs
 end
 
--- Builds the rows for ui.luau from the tree lines. With grouping on, each space
--- gets a header row, each tab a tab row, and panes are leaves under them.
--- `selected` indexes `rows`, so it counts header and tab rows too.
+-- Tree mode: an empty query with `group` on. Any query gives one flat list.
+local function tree_mode(p: Picker): boolean
+	return p.dir_cfg.group and p.query == ""
+end
+
+-- Splits segments at byte `cut`: spans before it go to the head, spans after it
+-- to the tail. A span that straddles `cut` is split and keeps its hit flag.
+local function split_segs(segs: { Seg }, cut: number): ({ Seg }, { Seg })
+	local head: { Seg } = {}
+	local tail: { Seg } = {}
+	local pos = 0
+	for _, seg in segs do
+		local len = #seg.text
+		if pos + len <= cut then
+			table.insert(head, seg)
+		elseif pos >= cut then
+			table.insert(tail, seg)
+		else
+			local k = cut - pos
+			table.insert(head, { text = string.sub(seg.text, 1, k), hit = seg.hit })
+			table.insert(tail, { text = string.sub(seg.text, k + 1), hit = seg.hit })
+		end
+		pos += len
+	end
+	return head, tail
+end
+
+-- Byte offset of the last `/` in the label, ignoring trailing slashes. The
+-- directory part is the label up to that offset, the basename is the rest.
+local function base_cut(label: string): number
+	local cut = 0
+	local trimmed = string.gsub(label, "/+$", "")
+	for i = 1, #trimmed do
+		if string.byte(trimmed, i) == 47 then
+			cut = i
+		end
+	end
+	return cut
+end
+
+-- Status chip text for a leaf: a launched program that ended, else the exit
+-- status of the last command when the pane is idle at a prompt.
+local function status_text(e: model.Entry): string
+	if e.exited ~= nil then
+		return "exited " .. tostring(e.exited)
+	end
+	if e.last_status ~= nil then
+		return "exit " .. tostring(e.last_status)
+	end
+	return ""
+end
+
+-- Longest directory text shown before the left side is cut. The cut keeps the
+-- nearest path parts, which are the ones that tell panes apart.
+local PARENT_MAX = 36
+
+-- Drops the left side of a parent path past `max` bytes and marks the cut with
+-- an ellipsis. Hit flags on the kept spans survive.
+local function shorten_left(segs: { Seg }, max: number): { Seg }
+	local total = 0
+	for _, seg in segs do
+		total += #seg.text
+	end
+	if total <= max then
+		return segs
+	end
+	local _, tail = split_segs(segs, total - (max - 1))
+	table.insert(tail, 1, { text = "…", hit = false })
+	return tail
+end
+
+-- Builds the rows for ui.luau from the lines. In tree mode each space gets a
+-- group header row, each tab a tab row, and panes are leaves under them. Flat
+-- rows are leaves that also carry the session and tab crumb. `selected` indexes
+-- `rows`, so it counts header and tab rows too.
 local function build_model(p: Picker): Model
 	local pins = state.pins()
+	local grouped = tree_mode(p)
 	local rows: { Row } = {}
 	local selected_row = 1
 	for _, line in p.lines do
@@ -167,14 +257,21 @@ local function build_model(p: Picker): Model
 		if line.kind == "header" then
 			table.insert(rows, {
 				key = "h" .. tostring(#rows + 1),
-				glyph = "",
 				prefix = "",
+				chip = "",
+				kind = "",
 				segs = tern.json.array({ { text = group_label(e), hit = false } }),
+				parent = tern.json.array({}),
+				secondary = "",
 				detail = tostring(line.count),
+				status = "",
+				busy = false,
+				pinned = false,
 				more = false,
 				header = true,
 				tab = false,
-				current = group_id(e) == p.shown_group,
+				current = false,
+				crumb = "",
 			})
 		elseif line.kind == "tab" then
 			local focused_here = false
@@ -189,35 +286,47 @@ local function build_model(p: Picker): Model
 			end
 			table.insert(rows, {
 				key = "t" .. tostring(#rows + 1),
-				glyph = "",
 				prefix = line.prefix,
+				chip = "",
+				kind = "",
 				segs = tern.json.array({ { text = e.tab_title, hit = false } }),
+				parent = tern.json.array({}),
+				secondary = "",
 				detail = detail,
+				status = "",
+				busy = false,
+				pinned = false,
 				more = false,
 				header = false,
 				tab = true,
 				current = focused_here,
+				crumb = "",
 			})
 		else
 			if line.first == p.selected then
 				selected_row = #rows + 1
 			end
-			local glyph = ""
-			if pins[model.pin_key(e)] == true then
-				glyph = "★"
-			elseif e.focused then
-				glyph = "●"
-			end
+			local label = model.label(e, p.home, true)
+			local head, tail = split_segs(segments(label, p.parsed.fuzzy), base_cut(label))
+			head = shorten_left(head, PARENT_MAX)
+			local dir = e.kind == "dir"
 			table.insert(rows, {
 				key = tostring(line.first),
-				glyph = glyph,
 				prefix = line.prefix,
-				segs = tern.json.array(segments(model.label(e, p.home, p.dir_cfg.group), p.parsed.fuzzy)),
-				detail = model.detail(e),
+				chip = if dir then "dir" else e.program,
+				kind = if dir then "dir" else kinds.classify(e.program, e.busy, e.at_prompt),
+				segs = tern.json.array(tail),
+				parent = tern.json.array(head),
+				secondary = kinds.secondary(e, p.home),
+				detail = "",
+				status = status_text(e),
+				busy = e.busy,
+				pinned = pins[model.pin_key(e)] == true,
 				more = false,
 				header = false,
 				tab = false,
-				current = false,
+				current = e.focused,
+				crumb = if grouped then "" else model.crumb(e),
 			})
 		end
 	end
@@ -225,17 +334,24 @@ local function build_model(p: Picker): Model
 	if total > #p.visible then
 		table.insert(rows, {
 			key = "more",
-			glyph = "",
 			prefix = "",
+			chip = "",
+			kind = "",
 			segs = tern.json.array({ { text = string.format("%d more...", total - #p.visible), hit = false } }),
+			parent = tern.json.array({}),
+			secondary = "",
 			detail = "",
+			status = "",
+			busy = false,
+			pinned = false,
 			more = true,
 			header = false,
 			tab = false,
 			current = false,
+			crumb = "",
 		})
 	end
-	return { query = p.query, rows = tern.json.array(rows), selected = selected_row }
+	return { query = p.query, rows = tern.json.array(rows), selected = selected_row, shown = #p.visible, total = total }
 end
 
 local function push(p: Picker)
@@ -245,8 +361,8 @@ local function push(p: Picker)
 end
 
 -- Pane hits first, then directories, capped at MAX_SHOWN. `flat` keeps rank
--- order. `visible` is the list shown, in tree order when grouping is on, and
--- `lines` lays it out as headers, tabs and leaves.
+-- order. `visible` is the list shown, in tree order in tree mode, and `lines`
+-- lays it out as headers, tabs and leaves.
 local function rebuild_visible(p: Picker)
 	local combined: { model.Entry } = {}
 	for _, h in p.pane_hits do
@@ -264,7 +380,7 @@ local function rebuild_visible(p: Picker)
 	for i, e in flat do
 		items[i] = { group = group_id(e), tab = tab_key(e) }
 	end
-	local order, lines = tree.layout(items, p.dir_cfg.group)
+	local order, lines = tree.layout(items, tree_mode(p))
 	local visible: { model.Entry } = {}
 	for i, idx in order do
 		visible[i] = flat[idx]
@@ -333,7 +449,7 @@ local function refresh(p: Picker, value: string)
 	match.rank(
 		p.entries,
 		value,
-		ctx_for_rank(),
+		ctx_for_rank(p.entries),
 		{ limit = math.max(#p.entries, 1), home = p.home },
 		function(hits: { match.Hit }, info: match.Info)
 			if info.fallback and info.reason ~= match.NOT_INSTALLED and not fallback_shown then
@@ -444,12 +560,6 @@ local function open(cx: any)
 		previous.mounted = false
 	end
 	local entries = collect.collect(cx)
-	local shown: string? = nil
-	for _, e in entries do
-		if e.focused then
-			shown = group_id(e)
-		end
-	end
 	local p: Picker = {
 		entries = entries,
 		home = tern.getenv("HOME"),
@@ -463,7 +573,6 @@ local function open(cx: any)
 		flat = {},
 		visible = {},
 		lines = {},
-		shown_group = shown,
 		mounted = false,
 		dir_error_shown = false,
 	}

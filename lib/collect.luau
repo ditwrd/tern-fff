@@ -38,6 +38,70 @@ local function remote_host_of(cx: any): { [number]: string }
 	return out
 end
 
+local function text(v: any): string
+	if type(v) == "string" then
+		return v
+	end
+	return ""
+end
+
+-- Numbers only: tern.json.null and other non-numbers read as absent.
+local function number_of(v: any): number?
+	if type(v) == "number" then
+		return v
+	end
+	return nil
+end
+
+type Launch = {
+	command: string, -- launch command line, "" for typed shells
+	exited: number?, -- exit status once the program has ended
+}
+
+-- Pane id -> launch info from cx.agents:list(), which covers agent blocks and
+-- shells running omp on every host. Empty when the list is unavailable.
+local function launch_of(cx: any): { [number]: Launch }
+	local out: { [number]: Launch } = {}
+	local ok, agents = pcall(function(): any
+		return cx.agents:list()
+	end)
+	if not ok or type(agents) ~= "table" then
+		return out
+	end
+	for _, a in ipairs(agents :: { any }) do
+		if type(a) == "table" and type(a.pane) == "number" then
+			out[a.pane] = { command = text(a.command), exited = number_of(a.exited) }
+		end
+	end
+	return out
+end
+
+-- What runs in a pane: the running command line, else its launch command, else "".
+local function command_of(pane: any, launched: Launch?): string
+	if type(pane.running) == "table" then
+		local line = text(pane.running.line)
+		if line ~= "" then
+			return line
+		end
+	end
+	if launched then
+		return launched.command
+	end
+	return ""
+end
+
+-- Exit status of the last command. Shown only for an idle pane whose last command failed.
+local function last_status_of(pane: any): number?
+	if type(pane.last) ~= "table" or pane.at_prompt ~= true or pane.busy == true then
+		return nil
+	end
+	local status = number_of(pane.last.status)
+	if status == nil or status == 0 then
+		return nil
+	end
+	return status
+end
+
 -- Order: sessions() order, then tab position, then pane order. Panes whose tab or
 -- session is unknown come last, in pane order.
 function M.collect(cx: any): { model.Entry }
@@ -58,6 +122,7 @@ function M.collect(cx: any): { model.Entry }
 	end
 
 	local remote = remote_host_of(cx)
+	local launch = launch_of(cx)
 
 	local rows: { Row } = {}
 	for pidx, pane in ipairs(panes) do
@@ -67,12 +132,13 @@ function M.collect(cx: any): { model.Entry }
 
 			-- A remote space is named "<host> · <space>" so it never merges with a
 			-- local or other-host space of the same name.
-			local space = if session then session.name or "" else ""
+			local space = if session then text(session.name) else ""
 			local host = remote[pane.pane]
 			if host ~= nil then
 				space = if space ~= "" then host .. " · " .. space else host
 			end
 
+			local launched = launch[pane.pane]
 			local entry: model.Entry = {
 				kind = "pane",
 				id = "p:" .. tostring(pane.pane),
@@ -80,20 +146,24 @@ function M.collect(cx: any): { model.Entry }
 				session = if tab then tab.session else nil,
 				session_name = space,
 				tab = pane.tab,
-				position = if tab then tab.position else nil,
-				tab_title = if tab then tab.title or "" else "",
-				cwd = pane.cwd or "",
-				program = pane.program or "",
-				title = pane.title or "",
+				position = if tab then number_of(tab.position) else nil,
+				tab_title = if tab then text(tab.title) else "",
+				cwd = text(pane.cwd),
+				program = text(pane.program),
+				title = text(pane.title),
 				focused = pane.focused == true,
 				busy = pane.busy == true,
+				at_prompt = if type(pane.at_prompt) == "boolean" then pane.at_prompt else nil,
+				command = command_of(pane, launched),
+				last_status = last_status_of(pane),
+				exited = if launched then launched.exited else nil,
 				index = 0,
 			}
 
 			table.insert(rows, {
 				entry = entry,
 				srank = if tab then session_rank[tab.session] or math.huge else math.huge,
-				tpos = if tab then tab.position or math.huge else math.huge,
+				tpos = if tab then number_of(tab.position) or math.huge else math.huge,
 				pidx = pidx,
 			})
 		end

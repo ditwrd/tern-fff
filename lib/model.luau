@@ -17,6 +17,10 @@ export type Entry = {
 	title: string,
 	focused: boolean,
 	busy: boolean,
+	at_prompt: boolean?, -- nil = unknown (dir entries, or no shell integration)
+	command: string, -- what runs in the pane: running line, else launch command; "" if none
+	last_status: number?, -- exit status of the last command, when idle at a prompt and not 0
+	exited: number?, -- exit status of a launched program that ended
 	index: number, -- original order
 }
 
@@ -89,6 +93,17 @@ function M.haystack(e: Entry, home: string?): string
 	return string.lower(table.concat(parts, " "))
 end
 
+-- Session name and tab title of an entry, empty parts dropped.
+local function session_tab(e: Entry): { string }
+	local parts: { string } = {}
+	for _, s in ipairs({ e.session_name, e.tab_title }) do
+		if s ~= "" then
+			table.insert(parts, s)
+		end
+	end
+	return parts
+end
+
 -- Row label: "<session> › <tab> · <~/short/cwd>", empty parts dropped. With `in_tree`, the tree lines already show the session and tab, so only the cwd (or program) is left. Dir entries: "<~path>".
 function M.label(e: Entry, home: string?, in_tree: boolean?): string
 	local loc = ""
@@ -98,15 +113,10 @@ function M.label(e: Entry, home: string?, in_tree: boolean?): string
 	if e.kind == "dir" then
 		return loc
 	end
-	local head: { string } = {}
+	local left = ""
 	if in_tree ~= true then
-		for _, s in ipairs({ e.session_name, e.tab_title }) do
-			if s ~= "" then
-				table.insert(head, s)
-			end
-		end
+		left = table.concat(session_tab(e), " › ")
 	end
-	local left = table.concat(head, " › ")
 	if left ~= "" and loc ~= "" then
 		return left .. " · " .. loc
 	end
@@ -120,6 +130,66 @@ function M.label(e: Entry, home: string?, in_tree: boolean?): string
 		return e.program
 	end
 	return "terminal"
+end
+
+-- Tab tiers of the crumb: a tab title repeating the pane (title, cwd, program) or
+-- too long to help is dropped. Auto-derived titles carry a " (/path)" or " - Nvim"
+-- suffix, which is stripped before comparing.
+local TAB_CRUMB_MAX = 32
+
+local function trim_ws(s: string): string
+	return string.match(s, "^%s*(.-)%s*$") or ""
+end
+
+-- Drops a trailing " (/path…)" and " - Nvim" from a tab or pane title.
+local function strip_title(s: string): string
+	local t = trim_ws(s)
+	local at = string.find(t, " (/", 1, true)
+	if at then
+		t = string.sub(t, 1, at - 1)
+	end
+	t = string.gsub(t, " %- [Nn][Vv][Ii][Mm]$", "")
+	return trim_ws(t)
+end
+
+-- Tab part of the crumb, or "" when it is dropped.
+local function crumb_tab(e: Entry): string
+	local tab = strip_title(e.tab_title)
+	if tab == "" then
+		return ""
+	end
+	local lt = string.lower(tab)
+	local title = string.lower(strip_title(e.title))
+	if title ~= "" and (lt == title or string.find(lt, title, 1, true) ~= nil) then
+		return ""
+	end
+	for _, ref in ipairs({ e.cwd, M.basename(e.cwd), e.program }) do
+		if ref ~= "" and lt == string.lower(trim_ws(ref)) then
+			return ""
+		end
+	end
+	if char_count(tab) > TAB_CRUMB_MAX then
+		return ""
+	end
+	return tab
+end
+
+-- Flat-list context of a pane: "<session> · <tab>", empty parts dropped. A
+-- remote session is already "<host> · <space>" (collect.luau), so its host
+-- shows too. Dir entries have none.
+function M.crumb(e: Entry): string
+	if e.kind == "dir" then
+		return ""
+	end
+	local parts: { string } = {}
+	if e.session_name ~= "" then
+		table.insert(parts, e.session_name)
+	end
+	local tab = crumb_tab(e)
+	if tab ~= "" then
+		table.insert(parts, tab)
+	end
+	return table.concat(parts, " · ")
 end
 
 -- Secondary text: program, plus "(busy)" when busy. Dir entries: "dir".
