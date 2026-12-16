@@ -67,6 +67,7 @@ end
 local function entry(over: { [string]: any }): model.Entry
 	local e: model.Entry = {
 		kind = "pane",
+		command = "",
 		id = "p:" .. tostring(over.pane or 0),
 		pane = 0,
 		session = 1,

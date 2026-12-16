@@ -150,6 +150,7 @@ end
 local function entry(over: { [string]: any }): model.Entry
 	local e: model.Entry = {
 		kind = "pane",
+		command = "",
 		id = "",
 		pane = 0,
 		session = 1,
@@ -228,7 +229,7 @@ end
 -- Typo budget: 0 for len <= 3, 1 for 4-6, 2 for >= 7, capped by opts.max_typos.
 do
 	local S = entry({ pane = 6, cwd = "/w/qwe" })
-	local cases = { { "qwe", 0 }, { "qwer", 1 }, { "qwerty", 1 }, { "qwertyu", 2 }, { "qwertyuiop", 2 } }
+	local cases: { { any } } = { { "qwe", 0 }, { "qwer", 1 }, { "qwerty", 1 }, { "qwertyu", 2 }, { "qwertyuiop", 2 } }
 	for _, c in cases do
 		local _, _, reqs = rank({ S }, c[1])
 		eq("budget " .. c[1] .. " request", reqs[1].max_typos, c[2])
