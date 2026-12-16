@@ -54,6 +54,16 @@ export type Row = {
 type Model = { query: string, rows: { Row }, selected: number, shown: number, total: number }
 type Toast = { level: string, text: string, sub: string? }
 
+-- Picker lifecycle. `active` points at the one picker that is not closed.
+--
+--   opening --tern.ui.mount returns--------> open     (first push happens here)
+--   opening --rank/dir callbacks-----------> opening  (push is a no-op: nothing mounted)
+--   open    --Enter or click on a row------> closed   (activate unmounts first)
+--   open    --Esc or outside click---------> closed   (Tern calls `closed`)
+--   open    --another picker is opened-----> closed   (superseded, never unmounted)
+-- Late callbacks from a closed picker see `phase ~= "open"` and do nothing.
+type Phase = "opening" | "open" | "closed"
+
 type Picker = {
 	entries: { model.Entry },
 	home: string?,
@@ -67,7 +77,7 @@ type Picker = {
 	flat: { model.Entry },
 	visible: { model.Entry },
 	lines: { tree.Line },
-	mounted: boolean,
+	phase: Phase,
 	dir_error_shown: boolean,
 	ui_font: number, -- Tern UI font size in px; 13 is the design size
 }
@@ -356,7 +366,7 @@ local function build_model(p: Picker): Model
 end
 
 local function push(p: Picker)
-	if p.mounted then
+	if p.phase == "open" then
 		tern.ui.update(MOUNT, build_model(p))
 	end
 end
@@ -495,7 +505,7 @@ local function activate(p: Picker, cx: any, index: number)
 	if e == nil then
 		return
 	end
-	p.mounted = false
+	p.phase = "closed"
 	tern.ui.unmount(MOUNT)
 	if active == p then
 		active = nil
@@ -544,7 +554,7 @@ local function on_helper(path: string?, err: string?, cx: any?)
 	helper_notified = true
 	if path ~= nil then
 		table.insert(pending, { level = "info", text = HELPER_READY_TEXT })
-		if active ~= nil and active.mounted then
+		if active ~= nil and active.phase == "open" then
 			refresh(active, active.query)
 		end
 	else
@@ -575,7 +585,7 @@ end
 local function open(cx: any)
 	local previous = active
 	if previous ~= nil then
-		previous.mounted = false
+		previous.phase = "closed"
 	end
 	local entries = collect.collect(cx)
 	local p: Picker = {
@@ -591,7 +601,7 @@ local function open(cx: any)
 		flat = {},
 		visible = {},
 		lines = {},
-		mounted = false,
+		phase = "opening",
 		dir_error_shown = false,
 		ui_font = ui_font_size(cx),
 	}
@@ -605,13 +615,13 @@ local function open(cx: any)
 			on_event(p, ev, ecx)
 		end,
 		closed = function(_reason: any)
-			p.mounted = false
+			p.phase = "closed"
 			if active == p then
 				active = nil
 			end
 		end,
 	})
-	p.mounted = true
+	p.phase = "open"
 	if helper.path() == nil then
 		helper.ensure(on_helper)
 	end
