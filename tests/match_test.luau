@@ -336,6 +336,21 @@ do
 	end)
 	eq("timeout: callback once", calls, 1)
 	eq("timeout: fallback true", info ~= nil and info.fallback, true)
+
+	-- callback raises after delivery: the error propagates and the callback is not run twice
+	match._set_runner(function(_argv, _opts, cb)
+		cb({ status = 2, stdout = "", stderr = "boom", timed_out = false })
+	end)
+	calls = 0
+	local ok, err = pcall(function()
+		match.rank(entries, "alp", { pins = {}, recent = {}, recent_sessions = {} }, { home = "/home/u" }, function(_hits, _i)
+			calls += 1
+			error("cb-boom")
+		end)
+	end)
+	eq("cb raises: rank raises", ok, false)
+	check("cb raises: error not swallowed", string.find(tostring(err), "cb-boom", 1, true) ~= nil, tostring(err))
+	eq("cb raises: callback once", calls, 1)
 end
 
 -- rank: recency only breaks equal scores ------------------------------------
