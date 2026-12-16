@@ -1,6 +1,6 @@
 <div align="center">
 
-# fff-nav
+<img src="assets/logo.svg" alt="fff-nav" width="200" />
 
 Fuzzy-jump to any terminal pane by its working directory, across every Tern session.
 
@@ -89,6 +89,8 @@ tern-fff/
 │   ├── workflows/
 │   ├── CODEOWNERS
 │   └── dependabot.yml
+├── assets/
+│   └── logo.svg
 ├── helper/
 │   ├── src/
 │   ├── tests/
@@ -152,6 +154,18 @@ bash helper/build.sh                            # build bin/fff-nav-match for lo
 - The built-in scorer works on ASCII only, with no typo tolerance and no directory search.
 - Directory search runs on this machine only, not on remote hosts.
 - Remote pane `cwd` is empty until that pane's shell reports it.
+
+## Acknowledgements
+
+`fff-nav` is a small plugin that stands on other people's work. Thank you to:
+
+- **[Tern](https://docs.stencil.so/tern)** by Stencil. The terminal multiplexer, its Luau plugin API and its native palette are the host and the design reference. The picker follows the palette's look so it scales with the UI font and the theme.
+- **[fff](https://github.com/dmtrKovalenko/fff)** by Dmitriy Kovalenko. Its `fff-search` crate (MIT) powers directory search. Its fuzzy matching, which is tuned for file names and paths, is the model for how queries are scored here. The helper pins `fff-search` to an exact version.
+- **[frizbee](https://github.com/saghen/frizbee)** by saghen, and its `neo_frizbee` crate (MIT). It is the SIMD typo-tolerant matcher behind the ranking.
+- **[herdr-navigator](https://github.com/thanhdat77/herdr-navigator)** by thanhdat77. It is the reference for the ranking behaviour: every word must match (AND) and the whole row is one haystack. `fff-nav` copies that behaviour, not its code.
+- **[Luau](https://luau.org)**, **[Rust](https://www.rust-lang.org)** and **[mise](https://mise.jdx.dev)**. The language, the helper and the tooling.
+
+The logo is original artwork for this project. It does not use the marks of any project above.
 
 ## Contributing
 
