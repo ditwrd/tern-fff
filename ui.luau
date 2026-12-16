@@ -15,6 +15,7 @@ type Row = {
 	detail: string,
 	status: string,
 	busy: boolean,
+	offline: boolean,
 	pinned: boolean,
 	more: boolean,
 	header: boolean,
@@ -85,9 +86,12 @@ local function render_row(ui: any, rk: string, row: Row, selected: boolean)
 		return
 	end
 	payloads[rk] = row.key
-	ui.classes(rk, (if selected then "fff-row fff-sel" else "fff-row") .. " fff-d" .. tostring(row.depth))
+	ui.classes(rk, (if selected then "fff-row fff-sel" else "fff-row") .. (if row.offline then " fff-off" else "") .. " fff-d" .. tostring(row.depth))
 	ui.attr(rk, "role", "option")
 	ui.attr(rk, "aria-selected", if selected then "true" else "false")
+	if row.offline then
+		ui.attr(rk, "aria-disabled", "true")
+	end
 	ui.bind(rk, "click")
 	ui.el(rk .. "g", rk, "span")
 	ui.classes(rk .. "g", "fff-gut")

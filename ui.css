@@ -222,6 +222,7 @@
 .fff-root .fff-row:hover {
 	background: color-mix(in srgb, var(--t1, #1b1c20) 5%, transparent);
 }
+.fff-root .fff-row.fff-off { opacity: 0.55; }
 .fff-root .fff-sel,
 .fff-root .fff-sel:hover {
 	background: color-mix(in srgb, var(--accent, #3d6fff) 12%, transparent);

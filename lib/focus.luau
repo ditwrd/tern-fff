@@ -74,6 +74,10 @@ function M.navigate(cx: any, entry: model.Entry, entries: { model.Entry }): bool
 	if dest == nil then
 		return false
 	end
+	if entry.host_down ~= nil then
+		cx:toast("warning", "That host is " .. entry.host_down .. ", not connected")
+		return false
+	end
 	local origin = cx.session:focused()
 	if not pane_alive(cx, dest) then
 		cx:toast("error", "Terminal is gone")

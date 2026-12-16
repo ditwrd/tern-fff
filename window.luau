@@ -44,6 +44,7 @@ export type Row = {
 	detail: string, -- group pane count or tab pane count
 	status: string, -- "exit N" or "exited N", "" when none
 	busy: boolean,
+	offline: boolean, -- remote host not connected: row is dimmed
 	pinned: boolean,
 	more: boolean,
 	header: boolean,
@@ -228,6 +229,9 @@ end
 -- Status chip text for a leaf: a launched program that ended, else the exit
 -- status of the last command when the pane is idle at a prompt.
 local function status_text(e: model.Entry): string
+	if e.host_down ~= nil then
+		return "host " .. e.host_down
+	end
 	if e.exited ~= nil then
 		return "exited " .. tostring(e.exited)
 	end
@@ -279,6 +283,7 @@ local function build_model(p: Picker): Model
 				detail = tostring(line.count),
 				status = "",
 				busy = false,
+				offline = false,
 				pinned = false,
 				more = false,
 				header = true,
@@ -308,6 +313,7 @@ local function build_model(p: Picker): Model
 				detail = detail,
 				status = "",
 				busy = false,
+				offline = false,
 				pinned = false,
 				more = false,
 				header = false,
@@ -334,6 +340,7 @@ local function build_model(p: Picker): Model
 				detail = "",
 				status = status_text(e),
 				busy = e.busy,
+				offline = e.host_down ~= nil,
 				pinned = pins[model.pin_key(e)] == true,
 				more = false,
 				header = false,
@@ -356,6 +363,7 @@ local function build_model(p: Picker): Model
 			detail = "",
 			status = "",
 			busy = false,
+			offline = false,
 			pinned = false,
 			more = true,
 			header = false,
@@ -695,6 +703,7 @@ tern.command({
 	available = function(_cx: any): boolean
 		return true
 	end,
+	keys = { "ctrl+alt+shift+i" },
 	run = function(cx: any)
 		focus.jump_back(cx)
 	end,

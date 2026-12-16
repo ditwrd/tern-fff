@@ -17,25 +17,29 @@ local function is_target(pane: any): boolean
 	return not (pane.parked == true or pane.floating == true)
 end
 
--- Pane id -> name of the remote host serving it. Local panes are absent, so a
--- local space keeps its plain name. panes()/tabs()/sessions() already list
--- every host's panes; only hosts:list() says which host owns a pane.
-local function remote_host_of(cx: any): { [number]: string }
+-- Pane id -> name of the remote host serving it, and pane id -> connection
+-- state for hosts that are not "connected". Local panes are absent from both,
+-- so a local space keeps its plain name. panes()/tabs()/sessions() already
+-- list every host's panes; only hosts:list() says which host owns a pane.
+local function remote_host_of(cx: any): ({ [number]: string }, { [number]: string })
 	local out: { [number]: string } = {}
+	local down: { [number]: string } = {}
 	local ok, hosts = pcall(function(): { any }
 		return cx.hosts:list()
 	end)
 	if not ok then
-		return out
+		return out, down
 	end
 	for _, h in ipairs(hosts) do
 		if h.kind ~= "local" then
+			local state = if type(h.state) == "string" and h.state ~= "connected" then h.state else nil
 			for _, pid in ipairs((h.panes or {}) :: { number }) do
 				out[pid] = tostring(h.name)
+				down[pid] = state
 			end
 		end
 	end
-	return out
+	return out, down
 end
 
 local function text(v: any): string
@@ -121,7 +125,7 @@ function M.collect(cx: any): { model.Entry }
 		session_rank[session.id] = rank
 	end
 
-	local remote = remote_host_of(cx)
+	local remote, remote_down = remote_host_of(cx)
 	local launch = launch_of(cx)
 
 	local rows: { Row } = {}
@@ -153,6 +157,7 @@ function M.collect(cx: any): { model.Entry }
 				title = text(pane.title),
 				focused = pane.focused == true,
 				busy = pane.busy == true,
+				host_down = remote_down[pane.pane],
 				at_prompt = if type(pane.at_prompt) == "boolean" then pane.at_prompt else nil,
 				command = command_of(pane, launched),
 				last_status = last_status_of(pane),
