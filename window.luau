@@ -692,6 +692,7 @@ tern.command({
 	available = function(_cx: any): boolean
 		return true
 	end,
+	keys = { "ctrl+alt+shift+m" },
 	run = function(cx: any)
 		open(cx)
 	end,
