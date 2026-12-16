@@ -284,8 +284,6 @@
 	color: var(--accent-ink, var(--accent, #2448c4));
 	font-weight: 700;
 	text-decoration: underline;
-	text-decoration-thickness: 1px;
-	text-underline-offset: 2px;
 }
 
 /* Muted secondary line; a single line that ellipsises */
