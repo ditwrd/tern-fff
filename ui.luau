@@ -186,6 +186,7 @@ local function sync(ui: any, model: any)
 		render_empty(ui, model.query or "")
 		return
 	end
+	local selected_key: string? = nil
 	for i, row in rows do
 		local rk = "r" .. row.key
 		add_key(rk)
@@ -194,9 +195,16 @@ local function sync(ui: any, model: any)
 		else
 			render_row(ui, rk, row, i == model.selected)
 			if i == model.selected then
-				ui.scroll_into_view(rk, "nearest")
+				selected_key = rk
 			end
 		end
+	end
+	-- Scroll after the whole list is rebuilt, so layout has settled.
+	if selected_key ~= nil then
+		local target: string = selected_key
+		ui.after(0, function(u: any)
+			u.scroll_into_view(target, "nearest")
+		end, "scroll")
 	end
 end
 
