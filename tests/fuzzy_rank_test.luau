@@ -1,7 +1,8 @@
 --!strict
 -- Run from repo root: mise exec -- luau tests/fuzzy_rank_test.luau
 -- Token semantics of match.rank. A fake helper records each request and
--- answers with greedy subsequence matches that honor the request's max_typos.
+-- answers with greedy subsequence matches. Requests carry max_typos 0, so
+-- the fake skips nothing.
 local match = require("../lib/match")
 local model = require("../lib/model")
 local helper = require("../lib/helper")
@@ -173,17 +174,18 @@ local function entry(over: { [string]: any }): model.Entry
 end
 
 -- Runs match.rank synchronously. Returns hits, info, and the helper requests.
-local function rank(entries: { model.Entry }, query: string, over: { [string]: any }?): ({ any }, any, { any })
+-- ctx_over replaces the default ctx fields (pins, recent, recent_sessions).
+local function rank(entries: { model.Entry }, query: string, ctx_over: { [string]: any }?): ({ any }, any, { any })
 	reqs_seen = {}
-	local opts: { [string]: any } = { home = "/home/u" }
-	if over ~= nil then
-		for k, v in over do
-			opts[k] = v
+	local ctx: { [string]: any } = { pins = {}, recent = {}, recent_sessions = {} }
+	if ctx_over ~= nil then
+		for k, v in ctx_over do
+			ctx[k] = v
 		end
 	end
 	local out: { any } = {}
 	local info: any = nil
-	match.rank(entries, query, { pins = {}, recent = {}, recent_sessions = {} }, opts :: any, function(hits, i)
+	match.rank(entries, query, ctx :: any, { home = "/home/u" }, function(hits, i)
 		out = hits
 		info = i
 	end)
@@ -218,37 +220,30 @@ do
 	end
 end
 
--- A token must match inside one field: a gap that crosses the space between
--- session name and cwd rejects it.
+-- A token may match across fields: "b" from the session, "c" from the cwd.
+-- The order of the chars is still enforced.
 do
-	local S = entry({ pane = 5, session_name = "ab cd", cwd = "/w/zz" })
-	eq("cross-field: split token rejected", #rank({ S }, "ac"), 0)
-	eq("cross-field: same-field token accepted", #rank({ S }, "ab"), 1)
+	local S = entry({ pane = 5, session_name = "ab", cwd = "/w/cd" })
+	eq("cross-field: token spans session and cwd", #rank({ S }, "bc"), 1)
+	eq("cross-field: char order kept", #rank({ S }, "cb"), 0)
 end
 
--- Typo budget: 0 for len <= 3, 1 for 4-6, 2 for >= 7, capped by opts.max_typos.
+-- No typo tolerance: every request asks for max_typos 0, and a miss rejects.
 do
 	local S = entry({ pane = 6, cwd = "/w/qwe" })
-	local cases: { { any } } = { { "qwe", 0 }, { "qwer", 1 }, { "qwerty", 1 }, { "qwertyu", 2 }, { "qwertyuiop", 2 } }
-	for _, c in cases do
-		local _, _, reqs = rank({ S }, c[1])
-		eq("budget " .. c[1] .. " request", reqs[1].max_typos, c[2])
+	for _, tok in { "qwe", "qwer", "qwerty", "qwertyuiop" } do
+		local _, _, reqs = rank({ S }, tok)
+		eq("no typos: request " .. tok, reqs[1].max_typos, 0)
 	end
-	local _, _, r0 = rank({ S }, "qwertyu", { max_typos = 0 })
-	eq("cap 0 sent", r0[1].max_typos, 0)
-	local _, _, r1 = rank({ S }, "qwertyu", { max_typos = 1 })
-	eq("cap 1 sent", r1[1].max_typos, 1)
-	local _, _, r5 = rank({ S }, "qwertyu", { max_typos = 5 })
-	eq("cap above budget keeps budget", r5[1].max_typos, 2)
 
 	local Q1 = entry({ pane = 7, cwd = "/w/qwery" })
-	eq("typo: 6-char token, one miss, accepted", #rank({ Q1 }, "qwerty"), 1)
+	eq("typo: 6-char token, one miss, rejected", #rank({ Q1 }, "qwerty"), 0)
 	local Q2 = entry({ pane = 8, cwd = "/w/qwrxy" })
 	eq("typo: 6-char token, two misses, rejected", #rank({ Q2 }, "qwerty"), 0)
-	local Q3 = entry({ pane = 9, cwd = "/w/qw" })
-	eq("typo: 3-char token, one miss, rejected", #rank({ Q3 }, "qwe"), 0)
 	local Q4 = entry({ pane = 10, cwd = "/w/abxd" })
-	eq("typo: 4-char token, one miss, accepted", #rank({ Q4 }, "abcd"), 1)
+	eq("typo: 4-char token, one miss, rejected", #rank({ Q4 }, "abcd"), 0)
+	local Q5 = entry({ pane = 11, cwd = "/w/xqwerty" })
+	eq("subsequence: chars in order accepted", #rank({ Q5 }, "qwerty"), 1)
 end
 
 -- The helper's claim is checked too: 4 of 6 chars is short of the budget.
@@ -312,13 +307,50 @@ do
 	eq("mean: entry score", both, (sj + sp) / 2)
 end
 
--- Equal scores: the shorter directory name ranks first, whatever the input order.
+-- Every request is one token with no typos, and carries no basename items.
 do
-	local long = entry({ pane = 7, index = 0, session_name = "w", cwd = "/home/u/projects/w/jarvis-platform.feat-PLAT-1-terraform", program = "zsh" })
-	local short = entry({ pane = 8, index = 1, session_name = "w", cwd = "/home/u/projects/w/jarvis-platform", program = "zsh" })
-	local hits = rank({ long, short }, "jarv")
-	eq("tiebreak: same score", hits[1].score, hits[2].score)
-	eq("tiebreak: shorter basename first", hits[1].entry.pane, 8)
+	local _, _, reqs = rank({ A, B, C }, "jr")
+	eq("request: max_typos 0", reqs[1].max_typos, 0)
+	for _, item in reqs[1].items do
+		check("request: no basename item " .. item.id, string.sub(item.id, 1, 2) ~= "b:")
+	end
+end
+
+-- Scores come from a fixed table keyed by entry id. Queries are one char.
+local function scores_by_id(m: { [string]: number }): (any) -> { any }
+	return function(req: any): { any }
+		local hits: { any } = {}
+		for _, item in req.items do
+			local s = m[item.id]
+			if s ~= nil then
+				table.insert(hits, { id = item.id, score = s, indices = { 0 }, exact = false })
+			end
+		end
+		return hits
+	end
+end
+
+-- Equal scores: pinned first, then recent, then index.
+do
+	local X = entry({ pane = 21, session_name = "x", cwd = "/o/x", index = 0 })
+	local Y = entry({ pane = 22, session_name = "y", cwd = "/o/y", index = 1 })
+	local Z = entry({ pane = 23, session_name = "z", cwd = "/o/z", index = 2 })
+	responder = scores_by_id({ ["p:21"] = 10, ["p:22"] = 10, ["p:23"] = 10 })
+	local hits = rank({ X, Y, Z }, "a", { pins = { [model.pin_key(Z)] = true }, recent = { [model.pin_key(Y)] = 5 }, recent_sessions = {} })
+	eq("tie: pinned first", hits[1] and hits[1].entry.pane, 23)
+	eq("tie: recent second", hits[2] and hits[2].entry.pane, 22)
+	eq("tie: index last", hits[3] and hits[3].entry.pane, 21)
+	responder = fake_hits
+end
+
+-- A recent entry with a lower score stays below a higher score.
+do
+	local X = entry({ pane = 21, session_name = "x", cwd = "/o/x", index = 1 })
+	local Y = entry({ pane = 22, session_name = "y", cwd = "/o/y", index = 0 })
+	responder = scores_by_id({ ["p:21"] = 20, ["p:22"] = 10 })
+	local hits = rank({ X, Y }, "a", { recent = { [model.pin_key(Y)] = 9 } })
+	eq("recent lower score stays below", hits[1] and hits[1].entry.pane, 21)
+	responder = fake_hits
 end
 
 if failures == 0 then
