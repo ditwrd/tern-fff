@@ -556,14 +556,20 @@ local function on_helper(path: string?, err: string?, cx: any?)
 end
 
 -- Window mounts sit outside Tern's zoomed regions, so the picker scales itself.
-local function ui_font_size(cx: any): number
+-- The UI font size follows the terminal font size until `ui_font_size` is set.
+local function setting_size(cx: any, key: string): number?
 	local ok, size = pcall(function()
-		return cx.settings:get("ui_font_size")
+		return cx.settings:get(key)
 	end)
 	if ok and type(size) == "number" and size > 0 then
-		return math.clamp(math.floor(size + 0.5), 8, 40)
+		return size
 	end
-	return 13
+	return nil
+end
+
+local function ui_font_size(cx: any): number
+	local size = setting_size(cx, "ui_font_size") or setting_size(cx, "terminal.font_size") or 13
+	return math.clamp(math.floor(size + 0.5), 8, 40)
 end
 
 local function open(cx: any)
