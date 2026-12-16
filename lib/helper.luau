@@ -175,6 +175,8 @@ local function curl_argv(url: string, out: string): { string }
 		"--location",
 		"--proto",
 		"=https",
+		"--proto-redir",
+		"=https",
 		"--tlsv1.2",
 		"--max-time",
 		"120",

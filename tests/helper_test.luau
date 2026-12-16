@@ -212,6 +212,7 @@ do
 	eq("install downloads exactly one file", #curls, 1)
 	has("download is the tarball", curls[1], RELEASE_URL)
 	has("download is https only", curls[1], "--proto =https ")
+	has("redirects are https only", curls[1], "--proto-redir =https ")
 	eq("download has no http fallback", string.find(curls[1] or "", "=http,", 1, true) == nil, true)
 	eq("install never fetches SHA256SUMS", sums_fetch, false)
 end
