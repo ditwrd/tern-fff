@@ -656,6 +656,28 @@ tern.on("focus", function(ev: any, cx: any)
 	end
 end)
 
+-- A closed pane cannot be a jump-back target: forget it right away instead
+-- of waiting for the next jump to find it gone.
+tern.on("pane_closed", function(ev: any, _cx: any)
+	local previous = state.get_previous()
+	if previous ~= nil and previous.pane == ev.pane then
+		state.clear_previous()
+	end
+	if last_focused ~= nil and last_focused.pane == ev.pane then
+		last_focused = nil
+	end
+end)
+
+-- A hook that runs over its budget is paused by Tern and goes quiet. Say so,
+-- so a dead-looking picker is not a mystery.
+tern.on("budget", function(ev: any, cx: any)
+	if ev.state ~= "paused" then
+		return
+	end
+	local secs = math.max(1, math.floor((ev.paused_ms or 0) / 1000 + 0.5))
+	cx:toast("warning", "fff-nav: " .. tostring(ev.hook) .. " ran over budget, paused for " .. tostring(secs) .. " s")
+end)
+
 tern.command({
 	id = "open",
 	title = "Go to terminal (by cwd)...",
