@@ -29,6 +29,8 @@ local HINTS = {
 	{ keys = "^v", label = "move" },
 	{ keys = "↵", label = "open" },
 	{ keys = "ctrl+b", label = "pin" },
+	{ keys = "ctrl+t", label = "worktrunk" },
+	{ keys = "ctrl+p", label = "prs" },
 	{ keys = "esc", label = "close" },
 }
 
