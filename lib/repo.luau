@@ -59,18 +59,25 @@ function M.cached_prs(root: string): { wt.Pr }?
 	return prs_cache[root]
 end
 
--- First non-blank line of `text`, trimmed. nil when there is none.
+-- The error text of a failed run, trimmed. wt prefixes every run with "▲"
+-- config warnings and spreads a failure over several lines ("✗ ..." then the
+-- git detail), so warnings are dropped and the rest is joined. nil when
+-- nothing is left.
 local function first_line(text: string?): string?
 	if text == nil then
 		return nil
 	end
+	local kept: { string } = {}
 	for line in string.gmatch(text, "[^\n]+") do
 		local trimmed = string.match(line, "^%s*(.-)%s*$") or ""
-		if trimmed ~= "" then
-			return trimmed
+		if trimmed ~= "" and string.sub(trimmed, 1, 3) ~= "▲" then
+			table.insert(kept, trimmed)
 		end
 	end
-	return nil
+	if #kept == 0 then
+		return nil
+	end
+	return table.concat(kept, " ")
 end
 
 -- Maps one finished run to its decoded stdout, or to the error to show. Exit

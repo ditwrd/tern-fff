@@ -110,14 +110,14 @@ do
 	eq("wt ok: worktree count", #wts, 2)
 end
 
--- load_worktrees: non-zero exit shows the first stderr line
+-- load_worktrees: non-zero exit joins stderr lines and drops wt's "▲" warnings
 do
 	use(function(_argv, _opts, cb)
-		cb({ status = 128, stdout = "", stderr = "fatal: not a git repository\nsecond line" })
+		cb({ status = 128, stdout = "", stderr = "▲ User config has key forge\n✗ git failed\n  fatal: not a git repository" })
 	end)
 	local n, wts, r, err = load_wt("/tmp")
 	eq("wt exit: callback once", n, 1)
-	eq("wt exit: first stderr line", err, "fatal: not a git repository")
+	eq("wt exit: warnings dropped, lines joined", err, "✗ git failed fatal: not a git repository")
 	eq("wt exit: no repo", r, nil)
 	eq("wt exit: no worktrees", #wts, 0)
 end
