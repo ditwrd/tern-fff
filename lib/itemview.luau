@@ -6,6 +6,7 @@
 
 local match = require("./match")
 local wt = require("./wt")
+local issue = require("./issue")
 
 local M = {}
 
@@ -30,7 +31,7 @@ export type ItemRow = {
 	crumb: string,
 }
 
-type Scored = { item: wt.Item, score: number, index: number }
+type Scored<T> = { item: T, score: number, index: number }
 
 -- Whitespace-separated query words. Each word must match on its own.
 local function words(query: string): { string }
@@ -51,14 +52,14 @@ end
 
 -- Every word must match the haystack. Ranked by summed score; ties keep input
 -- order, so the list does not shuffle while the user types.
-function M.rank(items: { wt.Item }, query: string): { wt.Item }
+local function rank_by<T>(items: { T }, query: string, haystack: (T) -> string): { T }
 	local terms = words(query)
 	if #terms == 0 then
 		return items
 	end
-	local hits: { Scored } = {}
+	local hits: { Scored<T> } = {}
 	for index, item in items do
-		local hay = wt.haystack(item)
+		local hay = haystack(item)
 		local total = 0
 		local all = true
 		for _, term in terms do
@@ -73,17 +74,27 @@ function M.rank(items: { wt.Item }, query: string): { wt.Item }
 			table.insert(hits, { item = item, score = total, index = index })
 		end
 	end
-	table.sort(hits, function(a: Scored, b: Scored): boolean
+	table.sort(hits, function(a: Scored<T>, b: Scored<T>): boolean
 		if a.score ~= b.score then
 			return a.score > b.score
 		end
 		return a.index < b.index
 	end)
-	local out: { wt.Item } = {}
+	local out: { T } = {}
 	for i, hit in hits do
 		out[i] = hit.item
 	end
 	return out
+end
+
+function M.rank(items: { wt.Item }, query: string): { wt.Item }
+	return rank_by(items, query, wt.haystack)
+end
+
+function M.rank_issues(issues: { issue.Issue }, query: string): { issue.Issue }
+	return rank_by(issues, query, function(it: issue.Issue): string
+		return it.key .. " " .. it.summary .. " " .. it.status .. " " .. it.type .. " " .. it.project
+	end)
 end
 
 -- Splits `label` into plain and matched spans. A hit on a non-ASCII byte makes
@@ -150,6 +161,65 @@ function M.row(item: wt.Item, query: string, index: number): ItemRow
 		header = false,
 		tab = false,
 		current = item.current,
+		crumb = "",
+	}
+end
+
+-- One Jira issue row. The label is "KEY summary"; the status is the secondary text.
+function M.jira_row(it: issue.Issue, query: string, index: number): ItemRow
+	local label = it.key .. " " .. it.summary
+	return {
+		key = tostring(index),
+		depth = 0,
+		chip = string.lower(it.type),
+		kind = if string.lower(it.type) == "bug" then "jira-bug" else "jira",
+		segs = segments(label, words(query)),
+		parent = {},
+		secondary = it.status,
+		detail = it.priority or "",
+		status = "",
+		busy = false,
+		offline = false,
+		pinned = false,
+		more = false,
+		header = false,
+		tab = false,
+		current = false,
+		crumb = "",
+	}
+end
+
+export type JiraState = "loading" | "logged_out" | "missing" | "error" | "empty"
+
+local STATE_TEXT: { [string]: string } = {
+	loading = "Loading Jira issues...",
+	logged_out = "Not logged in. Press Enter to run twg login",
+	missing = "twg not found. Install the Teamwork Graph CLI (twg), then run twg login",
+	error = "Jira request failed",
+	empty = "No open issues assigned to you",
+}
+M.STATE_TEXT = STATE_TEXT
+
+-- A non-issue row for the Jira list. An error keeps the command's message when it has one.
+function M.state_row(state: JiraState, message: string?, index: number): ItemRow
+	local label = if state == "error" and message ~= nil and message ~= "" then message else M.STATE_TEXT[state]
+	return {
+		key = tostring(index),
+		depth = 0,
+		chip = "",
+		kind = "jira-state",
+		segs = { { text = label, hit = false } },
+		parent = {},
+		secondary = "",
+		detail = "",
+		status = "",
+		busy = false,
+		offline = false,
+		pinned = false,
+		more = false,
+		header = false,
+		tab = false,
+		current = false,
 		crumb = "",
 	}
 end
