@@ -414,6 +414,27 @@ do
 	end
 end
 
+-- twg is a mise shim: it runs from HOME so an untrusted mise.toml elsewhere cannot break it.
+do
+	local got_cwd: string? = "unset"
+	jira._set_host({
+		process = {
+			run = function(_argv: { string }, opts: RunOptions, cb: (ProcessResult) -> ())
+				got_cwd = opts.cwd
+				cb({ status = 77, stdout = "", stderr = "", timed_out = false })
+			end,
+		},
+		json = { decode = decode },
+		getenv = function(name: string): string?
+			return if name == "HOME" then "/home/x" else nil
+		end,
+	})
+	run_collect(function(cb)
+		jira.list(5, cb)
+	end)
+	eq("run: cwd is HOME", got_cwd, "/home/x")
+end
+
 if failures == 0 then
 	print("ok")
 end

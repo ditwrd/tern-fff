@@ -17,6 +17,7 @@ type Runner = ({ string }, RunOptions, (ProcessResult) -> ()) -> ()
 type Host = {
 	process: { run: Runner },
 	json: { decode: (string) -> any },
+	getenv: ((string) -> string?)?,
 }
 type Parser = (doc: any) -> ({ issue.Issue }, string?)
 
@@ -45,7 +46,7 @@ end
 -- Test seam: replaces tern.process.run only.
 function M._set_runner(fn: Runner)
 	local h = host()
-	host_override = { process = { run = fn }, json = h.json }
+	host_override = { process = { run = fn }, json = h.json, getenv = h.getenv }
 end
 
 -- Field of a decoded table, or nil when `v` is not a table.
@@ -228,7 +229,11 @@ local function run(argv: { string }, parse: Parser, cb: (Result) -> ())
 		end
 	end
 	local ok, run_err = pcall(function()
-		host().process.run(argv, { timeout_ms = TIMEOUT_MS }, function(res: ProcessResult)
+		-- twg is a mise shim. Run from HOME: the plugin's own directory can hold a
+		-- mise.toml that is not trusted, which makes the shim fail.
+		local h = host()
+		local getenv = h.getenv
+		h.process.run(argv, { timeout_ms = TIMEOUT_MS, cwd = if getenv ~= nil then getenv("HOME") else nil }, function(res: ProcessResult)
 			finish(to_result(res, parse))
 		end)
 	end)

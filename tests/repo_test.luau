@@ -209,6 +209,25 @@ do
 	eq("wt raise after callback: callback once", n, 1)
 end
 
+-- load_worktrees: wt runs from HOME so an untrusted mise.toml elsewhere cannot break the shim
+do
+	local wt_cwd: string? = "unset"
+	repo._set_host({
+		process = {
+			run = function(_argv, opts, cb)
+				wt_cwd = opts.cwd
+				cb({ status = 1, stderr = "x" })
+			end,
+		},
+		json = { decode = decode },
+		getenv = function(name: string): string?
+			return if name == "HOME" then "/home/x" else nil
+		end,
+	})
+	load_wt("/r")
+	eq("wt: runs from HOME", wt_cwd, "/home/x")
+end
+
 -- load_prs: success caches the list and runs in the repo root
 do
 	repo._reset_cache()

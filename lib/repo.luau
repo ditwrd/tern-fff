@@ -15,6 +15,7 @@ type Runner = ({ string }, RunOptions, (ProcessResult) -> ()) -> ()
 type Host = {
 	process: { run: Runner },
 	json: { decode: (string) -> any },
+	getenv: ((string) -> string?)?,
 }
 
 local WT_LABEL = "worktrunk (wt)"
@@ -43,7 +44,17 @@ end
 -- Test seam: replaces tern.process.run only.
 function M._set_runner(fn: Runner)
 	local h = host()
-	host_override = { process = { run = fn }, json = h.json }
+	host_override = { process = { run = fn }, json = h.json, getenv = h.getenv }
+end
+
+-- wt is a mise shim. It runs from HOME, not the plugin directory (which holds a
+-- mise.toml the shim may refuse to trust). `wt -C` already targets the repo.
+local function home(): string?
+	local getenv = host().getenv
+	if getenv == nil then
+		return nil
+	end
+	return getenv("HOME")
 end
 
 -- Open PRs per repo root. Written only by a successful load_prs.
@@ -134,7 +145,7 @@ function M.load_worktrees(cwd: string, cb: (wts: { wt.Worktree }, repo: wt.Repo?
 		if minimal then
 			table.insert(argv, "--minimal")
 		end
-		run_json(WT_LABEL, argv, { timeout_ms = WT_TIMEOUT_MS }, function(doc: any?, err: string?)
+		run_json(WT_LABEL, argv, { timeout_ms = WT_TIMEOUT_MS, cwd = home() }, function(doc: any?, err: string?)
 			if err ~= nil then
 				if minimal and string.find(err, "unexpected argument", 1, true) ~= nil then
 					attempt(false)
