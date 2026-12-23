@@ -1,8 +1,9 @@
 /* fff-nav picker. Loaded as a global sheet, so every selector hangs off .fff-root.
  * Colours come from the theme variables, so light and dark both follow the
- * user's theme. The look borrows from tmux: a status-line row of modes on top,
- * a choose-tree list under it with tree rails joining sessions, tabs and panes,
- * and a selected row drawn as a solid accent bar with inverted ink. Matched
+ * user's theme. The look borrows from tmux: a status-line row of modes on top
+ * and a choose-tree list under it. Tree rails join sessions, tabs and panes, and
+ * the selected row is a solid accent bar that starts where its rail ends, so the
+ * rail points at it. That bar is the only solid accent block in the card. Matched
  * characters are drawn as selected cells, and every session label is spelled
  * with the same @session syntax the query uses. */
 .fff-root {
@@ -73,7 +74,7 @@
 .fff-root .fff-z40 { zoom: 3.0769; --fff-z: 3.0769; }
 
 /* Mode row: a tmux status line across the top. Four tabs, each a name and its
- * chord; the active one is a solid accent block. Hidden when the model sends no modes. */
+ * chord; the active one is underlined in the accent. Hidden when the model sends no modes. */
 .fff-root .fff-modes {
 	flex: 0 0 auto;
 	display: flex;
@@ -99,35 +100,34 @@
 	font-size: 11px;
 }
 .fff-root .fff-modetab.fff-on {
-	background: var(--accent, #3d6fff);
-	color: var(--bg-4, #fff);
+	color: var(--t1, #1b1c20);
 	font-weight: 700;
-}
-.fff-root .fff-modetab.fff-on .fff-modekey {
-	color: var(--bg-4, #fff);
-	opacity: 0.75;
+	box-shadow: inset 0 -2px 0 var(--accent, #3d6fff);
 }
 
-/* Header: a shell prompt and the query */
+/* Header: the logo's three letters and the query. The mark is a mask, so it takes
+ * theme colours: --t1 for all of it, with the accent over the corner that holds
+ * only the third f. */
 .fff-root .fff-head {
 	flex: 0 0 auto;
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 12px;
 	height: 48px;
 	box-sizing: border-box;
 	padding: 0 16px 0 14px;
 	border-bottom: 1px solid var(--l2, rgba(127, 127, 127, 0.22));
 }
-.fff-root .fff-search::before {
-	content: "❯";
-	display: inline-block;
-	width: 2ch;
-	text-align: center;
-	font-family: var(--mono, ui-monospace, monospace);
-	font-size: 15px;
-	font-weight: 700;
-	color: var(--accent, #3d6fff);
+.fff-root .fff-search {
+	--mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='87 77 356 356'%3E%3Cpath d='M243 105H207A100 100 0 0 0 107 205V425M107 213H179M343 157H307A100 100 0 0 0 207 257V425M207 265H279M443 209H407A100 100 0 0 0 307 309V425M307 317H379' fill='none' stroke='%23000' stroke-width='40'/%3E%3C/svg%3E");
+	flex: 0 0 auto;
+	width: 18px;
+	height: 18px;
+	background:
+		linear-gradient(var(--accent, #3d6fff) 0 0) 100% 100% / 44.9% 70.2% no-repeat,
+		var(--t1, #1b1c20);
+	-webkit-mask: var(--mark) center / contain no-repeat;
+	mask: var(--mark) center / contain no-repeat;
 }
 .fff-root .fff-input {
 	flex: 1 1 auto;
@@ -193,28 +193,33 @@
 .fff-root .fff-d1 .fff-gut { margin-left: 14px; }
 .fff-root .fff-d2 .fff-gut { margin-left: 28px; }
 
-/* Tree rails, as in choose-tree. Each depth-1 or depth-2 gutter draws an
- * elbow: a vertical line stopping at the row's middle on the last sibling, and
- * a short horizontal stub into the row. The stub is the gutter's ::after. */
+/* Tree rails, as in choose-tree. Each depth-1 or depth-2 gutter draws a
+ * vertical line (::before) and a short stub into the row (::after). On the last
+ * sibling ::before draws both, as a rounded elbow ending at the row's middle. */
 .fff-root .fff-d1 .fff-gut::before,
 .fff-root .fff-d2 .fff-gut::before {
 	content: "";
 	position: absolute;
+	box-sizing: border-box;
 	left: -7px;
 	top: 0;
 	bottom: 0;
-	width: 1px;
-	background: var(--l3, rgba(127, 127, 127, 0.3));
+	width: 7px;
+	border-left: 1px solid var(--l3, rgba(127, 127, 127, 0.3));
 }
 .fff-root .fff-d1.fff-last .fff-gut::before,
-.fff-root .fff-d2.fff-last .fff-gut::before { bottom: 50%; }
-.fff-root .fff-d1 .fff-gut::after,
-.fff-root .fff-d2 .fff-gut::after {
+.fff-root .fff-d2.fff-last .fff-gut::before {
+	bottom: 50%;
+	border-bottom: 1px solid var(--l3, rgba(127, 127, 127, 0.3));
+	border-bottom-left-radius: 5px;
+}
+.fff-root .fff-d1:not(.fff-last) .fff-gut::after,
+.fff-root .fff-d2:not(.fff-last) .fff-gut::after {
 	content: "";
 	position: absolute;
-	left: -7px;
-	top: 50%;
-	width: 7px;
+	left: -6px;
+	top: calc(50% - 1px);
+	width: 6px;
 	height: 1px;
 	background: var(--l3, rgba(127, 127, 127, 0.3));
 }
@@ -252,6 +257,13 @@
 	border-top: 0;
 }
 .fff-root .fff-tab { height: 24px; }
+/* Headers hold no busy dot, so their gutter shrinks until the first character
+ * sits right above the rail of its children. */
+.fff-root .fff-group .fff-gut,
+.fff-root .fff-tab .fff-gut {
+	flex-basis: 3px;
+	width: 3px;
+}
 .fff-root .fff-name {
 	min-width: 0;
 	overflow: hidden;
@@ -283,7 +295,8 @@
 	font-variant-numeric: tabular-nums;
 }
 
-/* Leaf rows: 30px tall. The selected row is a solid accent bar. */
+/* Leaf rows: 30px tall. Hover and selection paint ::after, a bar behind the row
+ * that starts at the gutter (--bar), so the rails stay outside it. */
 .fff-root .fff-row {
 	position: relative;
 	display: flex;
@@ -292,11 +305,20 @@
 	box-sizing: border-box;
 	padding: 0 10px 0 8px;
 	margin: 0 6px;
-	border-radius: var(--r-chip, 6px);
+	isolation: isolate;
 	white-space: nowrap;
 	cursor: default;
 }
-.fff-root .fff-row:hover {
+.fff-root .fff-row.fff-d1 { --bar: 22px; }
+.fff-root .fff-row.fff-d2 { --bar: 36px; }
+.fff-root .fff-row::after {
+	content: "";
+	position: absolute;
+	inset: 0 0 0 var(--bar, 0);
+	z-index: -1;
+	border-radius: var(--r-chip, 6px);
+}
+.fff-root .fff-row:hover::after {
 	background: color-mix(in srgb, var(--t1, #1b1c20) 5%, transparent);
 }
 .fff-root .fff-row.fff-off { opacity: 0.55; }
@@ -336,6 +358,12 @@
 /* Worktrunk and PR rows: same tone pattern as the program chips. */
 .fff-root .fff-k-pr { --tone: var(--accent); }
 .fff-root .fff-k-pr-draft { --tone: var(--t3); }
+.fff-root .fff-k-jira,
+.fff-root .fff-k-jira-bug {
+	box-sizing: content-box;
+	min-width: 5ch;
+	text-align: center;
+}
 .fff-root .fff-k-jira { --tone: var(--accent); }
 .fff-root .fff-k-jira-bug { --tone: var(--bad, #c2335f); }
 .fff-root .fff-k-jira-state { --tone: var(--t3); }
@@ -348,7 +376,7 @@
 	display: flex;
 	align-items: baseline;
 	min-width: 0;
-	flex: 1 1 0;
+	flex: 1 1 auto;
 	margin-right: 8px;
 	overflow: hidden;
 	font-family: var(--mono, ui-monospace, monospace);
@@ -381,7 +409,7 @@
 /* Muted secondary text; a single line that ellipsises */
 .fff-root .fff-sec {
 	flex: 0 1 auto;
-	max-width: 26%;
+	max-width: 55%;
 	min-width: 0;
 	margin-left: 10px;
 	overflow: hidden;
@@ -399,6 +427,8 @@
 	font-size: 11px;
 	color: color-mix(in srgb, var(--bad, #c2335f) 70%, var(--t1, #1b1c20));
 }
+/* A draft is a state, not a problem. */
+.fff-root .fff-k-pr-draft ~ .fff-status { color: var(--t3, #8a8a92); }
 .fff-root .fff-pin {
 	flex: 0 0 auto;
 	margin-left: 10px;
@@ -429,12 +459,10 @@
 }
 .fff-root .fff-crumb::before { content: "@"; }
 
-/* Selected row: a solid accent bar with inverted ink. Rails and dot follow. */
-.fff-root .fff-sel,
-.fff-root .fff-sel:hover {
-	background: var(--accent, #3d6fff);
-	border-radius: 3px;
-}
+/* Selected row: a solid accent bar with inverted ink. Its rail stub takes the
+ * accent too, so the tree visibly leads to it. */
+.fff-root .fff-sel::after,
+.fff-root .fff-sel:hover::after { background: var(--accent, #3d6fff); }
 .fff-root .fff-sel .fff-parent,
 .fff-root .fff-sel .fff-base,
 .fff-root .fff-sel .fff-sec,
@@ -455,15 +483,8 @@
 	box-shadow: inset 0 -2px 0 var(--bg-4, #fff);
 }
 .fff-root .fff-sel .fff-busy { background: var(--bg-4, #fff); }
-.fff-root .fff-sel .fff-gut::before,
-.fff-root .fff-sel .fff-gut::after {
-	background: var(--bg-4, #fff);
-	opacity: 0.6;
-}
-.fff-root .fff-sel.fff-d2.fff-cont::before {
-	background: var(--bg-4, #fff);
-	opacity: 0.6;
-}
+.fff-root .fff-sel:not(.fff-last) .fff-gut::after { background: var(--accent, #3d6fff); }
+.fff-root .fff-sel.fff-last .fff-gut::before { border-color: var(--accent, #3d6fff); }
 
 /* "more" footer row, not selectable */
 .fff-root .fff-more {

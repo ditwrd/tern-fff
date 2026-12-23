@@ -28,7 +28,7 @@ type Row = {
 
 -- Footer hints for panes mode, used when the model sends none. One kbd key and its label each.
 local HINTS = {
-	{ keys = "^v", label = "move" },
+	{ keys = "↑↓", label = "move" },
 	{ keys = "↵", label = "open" },
 	{ keys = "ctrl+b", label = "pin" },
 	{ keys = "esc", label = "close" },
