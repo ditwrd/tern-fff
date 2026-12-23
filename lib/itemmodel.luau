@@ -5,13 +5,21 @@
 -- stays free of the `tern` global.
 
 local branch = require("./branch")
+local issue = require("./issue")
 local itemview = require("./itemview")
 local repo = require("./repo")
 local wt = require("./wt")
 
 local M = {}
 
-export type Mode = "worktrees" | "prs"
+export type Mode = "worktrees" | "prs" | "jira"
+export type JiraStatus = "idle" | "loading" | "ready" | "logged_out" | "missing" | "error"
+export type JiraSearch = {
+	query: string,
+	issues: { issue.Issue },
+	loading: boolean,
+	error: string?,
+}
 export type State = {
 	repo: wt.Repo?,
 	wts: { wt.Worktree },
@@ -21,6 +29,11 @@ export type State = {
 	load_error: string?,
 	gh_error: string?,
 	confirm: wt.Item?,
+	jira_issues: { issue.Issue },
+	jira_status: JiraStatus,
+	jira_error: string?,
+	jira_search: JiraSearch?,
+	jira_types: { [string]: string },
 }
 export type View = {
 	rows: { itemview.ItemRow },
@@ -40,12 +53,14 @@ local NOT_A_REPO = "not a git repo"
 
 local WORKTREE_PLACEHOLDER = "worktrunk branch, #pr, or :command"
 local PR_PLACEHOLDER = "pull request title, #number, branch"
+local JIRA_PLACEHOLDER = "Jira issue, /search text, or KEY-123"
 local WORKTREE_HINTS = {
 	{ keys = "↵", label = "switch" },
 	{ keys = "⇧↵", label = "new space" },
 	{ keys = "ctrl+n", label = "create" },
 	{ keys = "ctrl+x", label = "remove" },
 	{ keys = "ctrl+p", label = "prs" },
+	{ keys = "ctrl+j", label = "jira" },
 	{ keys = "ctrl+g", label = "panes" },
 	{ keys = "esc", label = "close" },
 }
@@ -53,6 +68,18 @@ local PR_HINTS = {
 	{ keys = "↵", label = "switch" },
 	{ keys = "⇧↵", label = "new space" },
 	{ keys = "ctrl+b", label = "browser" },
+	{ keys = "ctrl+t", label = "worktrunk" },
+	{ keys = "ctrl+j", label = "jira" },
+	{ keys = "ctrl+g", label = "panes" },
+	{ keys = "esc", label = "close" },
+}
+
+local JIRA_HINTS = {
+	{ keys = "↵", label = "worktree" },
+	{ keys = "⇧↵", label = "new space" },
+	{ keys = "ctrl+b", label = "browser" },
+	{ keys = "ctrl+r", label = "refresh" },
+	{ keys = "ctrl+y", label = "branch type" },
 	{ keys = "ctrl+t", label = "worktrunk" },
 	{ keys = "ctrl+g", label = "panes" },
 	{ keys = "esc", label = "close" },
@@ -68,6 +95,11 @@ function M.new(): State
 		load_error = nil,
 		gh_error = nil,
 		confirm = nil,
+		jira_issues = {},
+		jira_status = "idle",
+		jira_error = nil,
+		jira_search = nil,
+		jira_types = {},
 	}
 end
 
@@ -158,11 +190,126 @@ function M.items(st: State, mode: Mode, query: string): { wt.Item }
 		end
 		return itemview.rank(wt.worktree_items(st.wts, st.prs), query)
 	end
+	if mode == "jira" then
+		return {}
+	end
 	return itemview.rank(wt.pr_items(st.prs, st.wts), query)
 end
 
 local function clamp_selected(selected: number, shown: number): number
 	return math.clamp(selected, 1, math.max(shown, 1))
+end
+
+-- A Jira query is "/text" for a server search, a bare KEY-123 for one issue,
+-- and anything else for the local filter over the cached issues.
+function M.jira_query(query: string): ("local" | "search" | "key", string)
+	if string.sub(query, 1, 1) == "/" then
+		return "search", string.match(string.sub(query, 2), "^%s*(.-)%s*$") or ""
+	end
+	local trimmed = string.match(query, "^%s*(.-)%s*$") or ""
+	if string.match(trimmed, "^%a[%w]*%-%d+$") ~= nil then
+		return "key", string.upper(trimmed)
+	end
+	return "local", query
+end
+
+-- The issue rows for `query`. A key shows the cached issue with that key, else the
+-- server result for it; a search shows the server result for its text.
+function M.jira_issues(st: State, query: string): { issue.Issue }
+	local kind, text = M.jira_query(query)
+	if kind == "local" then
+		return itemview.rank_issues(st.jira_issues, text)
+	end
+	if kind == "key" then
+		local found: { issue.Issue } = {}
+		for _, iss in itemview.rank_issues(st.jira_issues, text) do
+			if iss.key == text then
+				table.insert(found, iss)
+			end
+		end
+		if #found > 0 then
+			return found
+		end
+	end
+	local search = st.jira_search
+	if search ~= nil and search.query == text then
+		return search.issues
+	end
+	return {}
+end
+
+-- The state row shown in place of issue rows, or nil when issue rows exist.
+function M.jira_state(st: State, query: string): itemview.JiraState?
+	if #M.jira_issues(st, query) > 0 then
+		return nil
+	end
+	local status = st.jira_status
+	if status == "logged_out" then
+		return "logged_out"
+	end
+	if status == "missing" then
+		return "missing"
+	end
+	if status == "error" then
+		return "error"
+	end
+	if #st.jira_issues == 0 and (status == "loading" or status == "idle") then
+		return "loading"
+	end
+	local kind, text = M.jira_query(query)
+	if kind ~= "local" then
+		local search = st.jira_search
+		if search == nil or search.query ~= text or search.loading then
+			return "loading"
+		end
+		if search.error ~= nil then
+			return "error"
+		end
+	end
+	return "empty"
+end
+
+-- The text under an error state: the cache's error, else the search's.
+function M.jira_message(st: State, query: string): string?
+	if st.jira_status == "error" then
+		return st.jira_error
+	end
+	local kind, text = M.jira_query(query)
+	local search = st.jira_search
+	if kind ~= "local" and search ~= nil and search.query == text then
+		return search.error
+	end
+	return nil
+end
+
+-- The issue under the selection, nil when the state row shows.
+function M.selected_issue(st: State, query: string, selected: number): issue.Issue?
+	local issues = M.jira_issues(st, query)
+	local shown = math.min(#issues, MAX_ROWS)
+	if shown == 0 then
+		return nil
+	end
+	return issues[clamp_selected(selected, shown)]
+end
+
+-- How many selectable rows the mode shows, so arrow keys know where the list ends.
+-- A Jira state row is not selectable, so it counts as none.
+function M.count(st: State, mode: Mode, query: string): number
+	if mode == "jira" then
+		return math.min(#M.jira_issues(st, query), MAX_ROWS)
+	end
+	return #M.items(st, mode, query)
+end
+
+-- The branch a Jira issue maps to, and whether a worktree already holds it.
+function M.jira_branch(st: State, iss: issue.Issue): (string, boolean)
+	-- Cast: Worktree has more fields than find_worktree reads, and Luau tables are invariant.
+	local idx = branch.find_worktree(st.wts :: any, iss.key)
+	if idx ~= nil then
+		return st.wts[idx].branch, true
+	end
+	local type_ = st.jira_types[iss.key] or branch.type_for(iss.type)
+	return branch.name(type_, iss.key, iss.summary), false
 end
 
 local function empty_text(st: State, mode: Mode, shown: number): string
@@ -182,11 +329,19 @@ local function empty_text(st: State, mode: Mode, shown: number): string
 end
 
 -- Confirm wins over everything. Only worktrees mode has a create hint or a command line.
-local function bar_for(st: State, mode: Mode, query: string): (string, string)
+local function bar_for(st: State, mode: Mode, query: string, selected: number): (string, string)
 	local confirm = st.confirm
 	if confirm ~= nil then
 		local label = if confirm.branch ~= "" then confirm.branch else (confirm.path or "")
 		return "Remove " .. label .. "?  ↵ yes, any other key cancels", "confirm"
+	end
+	if mode == "jira" then
+		local iss = M.selected_issue(st, query, selected)
+		if iss == nil then
+			return "", ""
+		end
+		local name, exists = M.jira_branch(st, iss)
+		return (if exists then "↵ switch to " else "↵ create ") .. name, "info"
 	end
 	if mode ~= "worktrees" or query == "" then
 		return "", ""
@@ -204,7 +359,42 @@ local function bar_for(st: State, mode: Mode, query: string): (string, string)
 	return "ctrl+n create: " .. (branch.normalize(query) or "invalid name"), "info"
 end
 
+-- The Jira list: issue rows, or one state row in their place.
+local function jira_view(st: State, query: string, selected: number): View
+	local kind, text = M.jira_query(query)
+	local rows: { itemview.ItemRow } = {}
+	local total = 0
+	local shown = 1
+	local state = M.jira_state(st, query)
+	if state ~= nil then
+		rows[1] = itemview.state_row(state, M.jira_message(st, query), 1)
+	else
+		local issues = M.jira_issues(st, query)
+		total = #issues
+		shown = math.min(total, MAX_ROWS)
+		local needle_text = if kind == "local" then text else ""
+		for i = 1, shown do
+			rows[i] = itemview.jira_row(issues[i], needle_text, i)
+		end
+	end
+	local bar_text, bar_kind = bar_for(st, "jira", query, selected)
+	return {
+		rows = rows,
+		selected = clamp_selected(selected, shown),
+		shown = shown,
+		total = total,
+		placeholder = JIRA_PLACEHOLDER,
+		hints = JIRA_HINTS,
+		empty = "",
+		bar_text = bar_text,
+		bar_kind = bar_kind,
+	}
+end
+
 function M.view(st: State, mode: Mode, query: string, selected: number): View
+	if mode == "jira" then
+		return jira_view(st, query, selected)
+	end
 	local items = M.items(st, mode, query)
 	local total = #items
 	local shown = math.min(total, MAX_ROWS)
@@ -212,7 +402,7 @@ function M.view(st: State, mode: Mode, query: string, selected: number): View
 	for i = 1, shown do
 		rows[i] = itemview.row(items[i], needle(mode, query), i)
 	end
-	local text, kind = bar_for(st, mode, query)
+	local text, kind = bar_for(st, mode, query, selected)
 	local worktrees = mode == "worktrees"
 	return {
 		rows = rows,

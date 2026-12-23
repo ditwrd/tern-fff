@@ -227,8 +227,8 @@ do
 	eq("view: no matches shown", itemmodel.view(st, "worktrees", "zzqx", 5).shown, 0)
 	eq("view: worktrees placeholder", v.placeholder, "worktrunk branch, #pr, or :command")
 	eq("view: prs placeholder", itemmodel.view(st, "prs", "", 1).placeholder, "pull request title, #number, branch")
-	eq("view: worktrees hint count", #v.hints, 7)
-	eq("view: prs hint count", #itemmodel.view(st, "prs", "", 1).hints, 6)
+	eq("view: worktrees hint count", #v.hints, 8)
+	eq("view: prs hint count", #itemmodel.view(st, "prs", "", 1).hints, 7)
 end
 
 do
@@ -310,6 +310,158 @@ do
 	local last = itemmodel.selected_item(st, "worktrees", "", 9)
 	eq("selected item: clamped past end", last and last.branch, "feat")
 	eq("selected item: none without rows", itemmodel.selected_item(st, "worktrees", "zzqx", 1), nil)
+end
+
+local function jira(key: string, summary: string, issue_type: string): any
+	return {
+		key = key,
+		summary = summary,
+		status = "To Do",
+		status_category = "new",
+		type = issue_type,
+		project = string.match(key, "^(%a+)") or "",
+		updated = "2026-12-01T00:00:00Z",
+		url = "https://example.test/browse/" .. key,
+	}
+end
+
+local function has_hint(hints: { { keys: string, label: string } }, keys: string): boolean
+	for _, hint in hints do
+		if hint.keys == keys then
+			return true
+		end
+	end
+	return false
+end
+
+-- jira_query: "/" searches, a bare KEY-123 looks one up, anything else filters locally
+do
+	local kind, text = itemmodel.jira_query("/dark mode")
+	eq("jira query search: kind", kind, "search")
+	eq("jira query search: text", text, "dark mode")
+	kind, text = itemmodel.jira_query(" plat-12 ")
+	eq("jira query key: kind", kind, "key")
+	eq("jira query key: uppercased", text, "PLAT-12")
+	kind, text = itemmodel.jira_query("plat")
+	eq("jira query plain word: local", kind, "local")
+	eq("jira query plain word: text", text, "plat")
+	kind, text = itemmodel.jira_query("/ x ")
+	eq("jira query search: trimmed", text, "x")
+end
+
+-- view jira: issue rows, bar, hints, selection
+do
+	local st = itemmodel.new()
+	st.jira_status = "ready"
+	st.jira_issues = { jira("PLAT-1", "Crash on save", "Bug"), jira("PLAT-2", "Add login", "Story") }
+	local v = itemmodel.view(st, "jira", "", 9)
+	eq("jira view: rows", #v.rows, 2)
+	eq("jira view: total", v.total, 2)
+	eq("jira view: shown", v.shown, 2)
+	eq("jira view: selection clamped", v.selected, 2)
+	eq("jira view: bug row kind", v.rows[1] and v.rows[1].kind, "jira-bug")
+	eq("jira view: placeholder", v.placeholder, "Jira issue, /search text, or KEY-123")
+	check("jira view: ctrl+y in hints", has_hint(v.hints, "ctrl+y"))
+	local picked = itemmodel.selected_issue(st, "", 2)
+	eq("jira view: selected issue", picked and picked.key, "PLAT-2")
+	eq("jira view: no worktree items", #itemmodel.items(st, "jira", ""), 0)
+	eq("jira view: no selected worktree item", itemmodel.selected_item(st, "jira", "", 1), nil)
+	local first = itemmodel.view(st, "jira", "", 1)
+	eq("jira view: bar create text", first.bar_text, "↵ create fix/PLAT-1-crash-on-save")
+	eq("jira view: bar kind", first.bar_kind, "info")
+end
+
+-- view jira: each state replaces the rows with one state row
+do
+	local st = itemmodel.new()
+	st.jira_status = "loading"
+	local loading = itemmodel.view(st, "jira", "", 1)
+	eq("jira loading: one row", #loading.rows, 1)
+	eq("jira loading: state row kind", loading.rows[1] and loading.rows[1].kind, "jira-state")
+	eq("jira loading: counts show no issues", loading.total, 0)
+	eq("jira loading: text", loading.rows[1] and loading.rows[1].segs[1].text, "Loading Jira issues...")
+	eq("jira loading: no selected issue", itemmodel.selected_issue(st, "", 1), nil)
+	eq("jira loading: no bar", loading.bar_text, "")
+
+	st.jira_status = "logged_out"
+	local out = itemmodel.view(st, "jira", "", 1)
+	eq("jira logged out: text", out.rows[1] and out.rows[1].segs[1].text, "Not logged in. Press Enter to run twg login")
+	eq("jira logged out: no selected issue", itemmodel.selected_issue(st, "", 1), nil)
+
+	st.jira_status = "error"
+	st.jira_error = "HTTP 500"
+	local failed = itemmodel.view(st, "jira", "", 1)
+	eq("jira error: message shown", failed.rows[1] and failed.rows[1].segs[1].text, "HTTP 500")
+end
+
+-- view jira: "/text" shows the server result only for that text
+do
+	local st = itemmodel.new()
+	st.jira_status = "ready"
+	st.jira_search = { query = "dark mode", issues = { jira("PLAT-7", "Dark mode toggle", "Story") }, loading = false }
+	local hit = itemmodel.view(st, "jira", "/dark mode", 1)
+	eq("jira search: result shown", hit.total, 1)
+	local picked = itemmodel.selected_issue(st, "/dark mode", 1)
+	eq("jira search: result key", picked and picked.key, "PLAT-7")
+
+	local stale = itemmodel.view(st, "jira", "/other", 1)
+	eq("jira search stale: loading row", stale.rows[1] and stale.rows[1].segs[1].text, "Loading Jira issues...")
+
+	st.jira_search = { query = "dark mode", issues = {}, loading = false, error = "HTTP 500" }
+	local failed = itemmodel.view(st, "jira", "/dark mode", 1)
+	eq("jira search error: kind", failed.rows[1] and failed.rows[1].kind, "jira-state")
+	eq("jira search error: message", failed.rows[1] and failed.rows[1].segs[1].text, "HTTP 500")
+end
+
+-- view jira: a KEY-123 query shows the cached issue, else the server result for that key
+do
+	local st = itemmodel.new()
+	st.jira_status = "ready"
+	st.jira_issues = { jira("PLAT-1", "Crash on save", "Bug") }
+	st.jira_search = { query = "PLAT-9", issues = { jira("PLAT-9", "Old thing", "Task") }, loading = false }
+	local cached = itemmodel.selected_issue(st, "plat-1", 1)
+	eq("jira key: cached issue", cached and cached.key, "PLAT-1")
+	local remote = itemmodel.selected_issue(st, " plat-9 ", 1)
+	eq("jira key: server result", remote and remote.key, "PLAT-9")
+	eq("jira key: unknown key has no rows", #itemmodel.jira_issues(st, "PLAT-5"), 0)
+end
+
+-- jira_branch: an existing worktree wins; else the type comes from the override or the issue
+do
+	local st = itemmodel.new()
+	local story = jira("PLAT-2", "Add login", "Story")
+	local name, exists = itemmodel.jira_branch(st, story)
+	eq("jira branch new: name", name, "feat/PLAT-2-add-login")
+	eq("jira branch new: no worktree", exists, false)
+	st.jira_types["PLAT-2"] = "hotfix"
+	name, exists = itemmodel.jira_branch(st, story)
+	eq("jira branch override: prefix", name, "hotfix/PLAT-2-add-login")
+	st.jira_types = {}
+	st.wts = { worktree("feat/PLAT-1-x", "/r/x", false) }
+	name, exists = itemmodel.jira_branch(st, jira("PLAT-1", "Crash on save", "Bug"))
+	eq("jira branch existing: name", name, "feat/PLAT-1-x")
+	eq("jira branch existing: exists", exists, true)
+	st.jira_issues = { jira("PLAT-1", "Crash on save", "Bug") }
+	st.jira_status = "ready"
+	local v = itemmodel.view(st, "jira", "", 1)
+	eq("jira bar existing: switch text", v.bar_text, "↵ switch to feat/PLAT-1-x")
+end
+
+-- hints: ctrl+j opens Jira from worktrees and PRs
+do
+	local st = itemmodel.new()
+	check("hints: worktrees has ctrl+j", has_hint(itemmodel.view(st, "worktrees", "", 1).hints, "ctrl+j"))
+	check("hints: prs has ctrl+j", has_hint(itemmodel.view(st, "prs", "", 1).hints, "ctrl+j"))
+end
+-- count: jira counts issue rows, other modes count items
+do
+	local st = itemmodel.new()
+	st.jira_issues = {
+		{ key = "A-1", summary = "x", status = "To Do", status_category = "new", type = "Task", project = "A", updated = "", url = "" },
+	}
+	check("count: jira issues", itemmodel.count(st, "jira", "") == 1)
+	check("count: jira state row is not selectable", itemmodel.count(itemmodel.new(), "jira", "") == 0)
+	check("count: prs empty", itemmodel.count(st, "prs", "") == 0)
 end
 
 if failures == 0 then
