@@ -527,7 +527,10 @@ local function enter_mode(p: Picker, mode: string)
 	p.mode = mode
 	p.selected = 1
 	if mode ~= "panes" then
-		itemmodel.load(p.items, p.origin and p.origin.cwd, function()
+		-- wt and gh run on this machine, so a remote pane's cwd is no repo here.
+		local origin = p.origin
+		local cwd = if origin ~= nil and not origin.remote then origin.cwd else nil
+		itemmodel.load(p.items, cwd, function()
 			push(p)
 		end)
 	else
