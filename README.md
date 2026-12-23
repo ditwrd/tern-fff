@@ -66,6 +66,7 @@ Run **Worktrunk and PRs...** to list the git worktrees and open pull requests of
 | Ctrl+B | In PR mode, open the pull request in the browser. In pane mode, pin. |
 | Ctrl+G / Ctrl+T / Ctrl+P | Switch between panes, worktrunk and pull request modes. |
 | `:command` | Run any `wt` command, for example `:merge`. |
+| `#query` | In worktrunk mode, search open pull requests by number, title, branch or author. Enter switches to the PR. |
 
 Typed names follow git rules: spaces become `-`, characters git forbids are dropped.
 
