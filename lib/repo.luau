@@ -1,0 +1,165 @@
+--!strict
+-- Repo data for the worktrunk and PR modes. Runs `wt` and `gh` through
+-- tern.process and hands their decoded output to lib/wt.luau. Open PRs are
+-- cached per repo root so reopening the picker can show the last list while a
+-- fresh one loads.
+
+local wt = require("./wt")
+local once = require("./once")
+
+local M = {}
+
+type ProcessResult = { status: number?, stdout: string?, stderr: string?, timed_out: boolean? }
+type RunOptions = { timeout_ms: number, cwd: string? }
+type Runner = ({ string }, RunOptions, (ProcessResult) -> ()) -> ()
+type Host = {
+	process: { run: Runner },
+	json: { decode: (string) -> any },
+}
+
+local WT_LABEL = "worktrunk (wt)"
+local GH_LABEL = "gh"
+local WT_TIMEOUT_MS = 8000
+local GH_TIMEOUT_MS = 20000
+local OPEN_TIMEOUT_MS = 5000
+local PR_LIMIT = "100"
+local PR_FIELDS = "number,title,headRefName,author,isDraft,url,isCrossRepository"
+
+-- Test seam: replaces the tern table used by this module.
+local host_override: Host? = nil
+
+local function host(): Host
+	if host_override then
+		return host_override
+	end
+	return tern :: any
+end
+
+-- Test seam: replaces the whole tern table used by this module.
+function M._set_host(h: Host)
+	host_override = h
+end
+
+-- Test seam: replaces tern.process.run only.
+function M._set_runner(fn: Runner)
+	local h = host()
+	host_override = { process = { run = fn }, json = h.json }
+end
+
+-- Open PRs per repo root. Written only by a successful load_prs.
+local prs_cache: { [string]: { wt.Pr } } = {}
+
+-- Test seam: empties the PR cache.
+function M._reset_cache()
+	prs_cache = {}
+end
+
+-- Last PR list loaded for `root`, or nil when none was loaded yet.
+function M.cached_prs(root: string): { wt.Pr }?
+	return prs_cache[root]
+end
+
+-- First non-blank line of `text`, trimmed. nil when there is none.
+local function first_line(text: string?): string?
+	if text == nil then
+		return nil
+	end
+	for line in string.gmatch(text, "[^\n]+") do
+		local trimmed = string.match(line, "^%s*(.-)%s*$") or ""
+		if trimmed ~= "" then
+			return trimmed
+		end
+	end
+	return nil
+end
+
+-- Maps one finished run to its decoded stdout, or to the error to show. Exit
+-- status and non-empty stdout decide success: wt can warn on stderr and still
+-- succeed, so stderr is only shown on failure.
+local function decode_result(label: string, result: ProcessResult): (any?, string?)
+	if result.timed_out then
+		return nil, label .. " timed out"
+	end
+	if result.status ~= 0 then
+		return nil, first_line(result.stderr) or (label .. " exited with status " .. tostring(result.status))
+	end
+	local stdout = result.stdout or ""
+	if stdout == "" then
+		return nil, first_line(result.stderr) or (label .. " printed no output")
+	end
+	local ok, doc = pcall(host().json.decode, stdout)
+	if not ok then
+		return nil, label .. " printed malformed JSON"
+	end
+	return doc, nil
+end
+
+-- Runs one CLI and passes `done` its decoded stdout or an error. `done` runs
+-- exactly once. A raise before the runner calls back means the binary could not
+-- start, so that is reported as "not found".
+local function run_json(label: string, argv: { string }, opts: RunOptions, done: (doc: any?, err: string?) -> ())
+	local job = once.new()
+	local function finish(doc: any?, err: string?)
+		if once.settle(job) then
+			done(doc, err)
+		end
+	end
+	local ok, run_err = pcall(function()
+		host().process.run(argv, opts, function(result: ProcessResult)
+			finish(decode_result(label, result))
+		end)
+	end)
+	if not ok then
+		-- Once `done` has run, a failure must surface, not trigger a second call.
+		if once.is_settled(job) then
+			error(run_err, 0)
+		end
+		finish(nil, label .. " not found")
+	end
+end
+
+-- Worktrees of the repo that holds `cwd`. `cb` runs exactly once. On error the
+-- list is empty and repo is nil.
+function M.load_worktrees(cwd: string, cb: (wts: { wt.Worktree }, repo: wt.Repo?, err: string?) -> ())
+	local argv = { "wt", "-C", cwd, "list", "--format", "json", "--minimal" }
+	run_json(WT_LABEL, argv, { timeout_ms = WT_TIMEOUT_MS }, function(doc: any?, err: string?)
+		if err ~= nil then
+			cb({}, nil, err)
+			return
+		end
+		local wts, repo, perr = wt.parse_list(doc)
+		cb(wts, repo, perr)
+	end)
+end
+
+-- Open PRs of `repo`, run from its root. `cb` runs exactly once. On success the
+-- list also replaces the cache entry. On failure the cache keeps its old value,
+-- so a refresh that fails does not wipe the list the picker already shows.
+function M.load_prs(repo: wt.Repo, cb: (prs: { wt.Pr }, err: string?) -> ())
+	local root = repo.root
+	local argv = { "gh", "pr", "list", "--state", "open", "--limit", PR_LIMIT, "--json", PR_FIELDS }
+	run_json(GH_LABEL, argv, { timeout_ms = GH_TIMEOUT_MS, cwd = root }, function(doc: any?, err: string?)
+		if err ~= nil then
+			cb({}, err)
+			return
+		end
+		local prs, perr = wt.parse_prs(doc)
+		if perr ~= nil then
+			cb({}, perr)
+			return
+		end
+		prs_cache[root] = prs
+		cb(prs, nil)
+	end)
+end
+
+-- Opens `url` in the system browser (macOS `open`). Detached: the result is not
+-- read. False when the binary could not be started.
+function M.open_url(url: string): boolean
+	local ok = pcall(function()
+		host().process.run({ "open", url }, { timeout_ms = OPEN_TIMEOUT_MS }, function(_: ProcessResult) end)
+	end)
+	return ok
+end
+
+return M
