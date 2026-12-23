@@ -22,6 +22,8 @@ type Row = {
 	tab: boolean,
 	current: boolean,
 	crumb: string,
+	last: boolean,
+	cont: boolean,
 }
 
 -- Footer hints for panes mode, used when the model sends none. One kbd key and its label each.
@@ -29,9 +31,6 @@ local HINTS = {
 	{ keys = "^v", label = "move" },
 	{ keys = "↵", label = "open" },
 	{ keys = "ctrl+b", label = "pin" },
-	{ keys = "ctrl+t", label = "worktrunk" },
-	{ keys = "ctrl+p", label = "prs" },
-	{ keys = "ctrl+j", label = "jira" },
 	{ keys = "esc", label = "close" },
 }
 
@@ -44,12 +43,12 @@ local TIPS = {
 	{ keys = "/api", note = "panes whose directory matches api" },
 }
 
--- Header chip text per mode. Worktrees mode is the worktrunk (wt) tool.
-local MODE_LABELS: { [string]: string } = {
-	panes = "panes",
-	worktrees = "worktrunk",
-	prs = "prs",
-	jira = "jira",
+-- Mode tabs in display order. The chord text is shown on each tab; the keys are bound in the mount.
+local MODES: { { id: string, name: string, chord: string, key: string } } = {
+	{ id = "panes", name = "panes", chord = "^g", key = "m_panes" },
+	{ id = "worktrees", name = "worktrunk", chord = "^t", key = "m_worktrees" },
+	{ id = "prs", name = "prs", chord = "^p", key = "m_prs" },
+	{ id = "jira", name = "jira", chord = "^j", key = "m_jira" },
 }
 
 -- Input placeholder when the model sends none: today's text.
@@ -86,6 +85,7 @@ local function row_sig(row: Row): string
 		row.secondary, row.detail, row.status, tostring(row.busy), tostring(row.offline),
 		tostring(row.pinned), tostring(row.more), tostring(row.header), tostring(row.tab),
 		tostring(row.current), row.crumb,
+		tostring(row.last), tostring(row.cont),
 	}, "\2")
 end
 
@@ -104,11 +104,15 @@ local function render_segs(ui: any, parent: string, segs: { Seg })
 	end
 end
 
+local function flags_class(row: Row): string
+	return (if row.last then " fff-last" else "") .. (if row.cont then " fff-cont" else "")
+end
+
 -- Group and tab header rows. Headers are not bound, so clicks do nothing.
 local function render_header(ui: any, rk: string, row: Row)
 	ui.el(rk, "list", "li")
 	ui.attr(rk, "role", "presentation")
-	ui.classes(rk, (if row.tab then "fff-tab" else "fff-group") .. " fff-d" .. tostring(row.depth))
+	ui.classes(rk, (if row.tab then "fff-tab" else "fff-group") .. " fff-d" .. tostring(row.depth) .. flags_class(row))
 	ui.el(rk .. "g", rk, "span")
 	ui.classes(rk .. "g", "fff-gut")
 	ui.el(rk .. "n", rk, "span")
@@ -122,7 +126,7 @@ local function render_header(ui: any, rk: string, row: Row)
 end
 
 local function row_class(row: Row, selected: boolean): string
-	return (if selected then "fff-row fff-sel" else "fff-row") .. (if row.offline then " fff-off" else "") .. " fff-d" .. tostring(row.depth)
+	return (if selected then "fff-row fff-sel" else "fff-row") .. (if row.offline then " fff-off" else "") .. " fff-d" .. tostring(row.depth) .. flags_class(row)
 end
 
 local function render_row(ui: any, rk: string, row: Row, selected: boolean)
@@ -260,18 +264,18 @@ local function sync_hints(ui: any, hints: { { keys: string, label: string } })
 	end
 end
 
--- Mode chip and placeholder. Without a mode the chip stays hidden and the
--- placeholder is today's text, so a panes-only model renders as before.
+-- Mode tabs and placeholder. A nil mode hides the tab strip; the placeholder falls back to today's text.
 local function sync_head(ui: any, model: any)
 	local mode: string? = model.mode
 	if mode ~= last_mode then
 		last_mode = mode
 		if mode == nil then
-			ui.classes("mode", "fff-mode fff-mode-off")
-			ui.text("mode", "")
+			ui.classes("modes", "fff-modes fff-modes-off")
 		else
-			ui.classes("mode", "fff-mode")
-			ui.text("mode", MODE_LABELS[mode] or mode)
+			ui.classes("modes", "fff-modes")
+			for _, m in MODES do
+				ui.classes(m.key, if m.id == mode then "fff-modetab fff-on" else "fff-modetab")
+			end
 		end
 	end
 	local placeholder: string = model.placeholder or DEFAULT_PLACEHOLDER
@@ -307,6 +311,33 @@ local function scroll_to(ui: any, target: string)
 	end, "scroll")
 end
 
+-- One backward pass marks the last sibling at depth 1 and 2, and the depth-2 continuation.
+-- `more` rows are skipped: they draw no row and take no flags.
+local function mark_siblings(rows: { Row })
+	local later1 = false
+	local later2 = false
+	for i = #rows, 1, -1 do
+		local row = rows[i]
+		if not row.more then
+			if row.depth == 0 then
+				later1 = false
+				later2 = false
+				row.last = false
+				row.cont = false
+			elseif row.depth == 1 then
+				row.last = not later1
+				row.cont = false
+				later1 = true
+				later2 = false
+			elseif row.depth == 2 then
+				row.last = not later2
+				row.cont = later1
+				later2 = true
+			end
+		end
+	end
+end
+
 local function sync(ui: any, model: any)
 	local query: string = model.query or ""
 	if query ~= last_query then
@@ -322,6 +353,7 @@ local function sync(ui: any, model: any)
 	sync_bar(ui, model)
 	sync_hints(ui, model.hints or HINTS)
 	local rows: { Row } = model.rows or {}
+	mark_siblings(rows)
 	local sigs: { string } = {}
 	local same = #rows > 0 and #rows == #last_rows
 	for i, row in rows do
@@ -390,7 +422,7 @@ return {
 		last_sel = 0
 		last_query = nil
 		last_count = nil
-		last_mode = nil
+		last_mode = ""
 		last_placeholder = nil
 		last_hints_sig = nil
 		last_bar_text = nil
@@ -400,12 +432,21 @@ return {
 		ui.classes("root", "fff-root")
 		ui.el("card", "root", "div")
 		ui.classes("card", "fff-card fff-z" .. tostring(model.ui_font or 13))
+		ui.el("modes", "card", "div")
+		ui.classes("modes", "fff-modes fff-modes-off")
+		for _, m in MODES do
+			ui.el(m.key, "modes", "span")
+			ui.classes(m.key, "fff-modetab")
+			ui.el(m.key .. "n", m.key, "span")
+			ui.text(m.key .. "n", m.name)
+			ui.el(m.key .. "k", m.key, "span")
+			ui.classes(m.key .. "k", "fff-modekey")
+			ui.text(m.key .. "k", m.chord)
+		end
 		ui.el("head", "card", "div")
 		ui.classes("head", "fff-head")
 		ui.el("glass", "head", "span")
 		ui.classes("glass", "fff-search")
-		ui.el("mode", "head", "span")
-		ui.classes("mode", "fff-mode fff-mode-off")
 		ui.el("q", "head", "input")
 		ui.classes("q", "fff-input")
 		ui.attr("q", "aria-label", "Find a terminal")

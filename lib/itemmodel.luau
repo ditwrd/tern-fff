@@ -59,18 +59,12 @@ local WORKTREE_HINTS = {
 	{ keys = "⇧↵", label = "new space" },
 	{ keys = "ctrl+n", label = "create" },
 	{ keys = "ctrl+x", label = "remove" },
-	{ keys = "ctrl+p", label = "prs" },
-	{ keys = "ctrl+j", label = "jira" },
-	{ keys = "ctrl+g", label = "panes" },
 	{ keys = "esc", label = "close" },
 }
 local PR_HINTS = {
 	{ keys = "↵", label = "switch" },
 	{ keys = "⇧↵", label = "new space" },
 	{ keys = "ctrl+b", label = "browser" },
-	{ keys = "ctrl+t", label = "worktrunk" },
-	{ keys = "ctrl+j", label = "jira" },
-	{ keys = "ctrl+g", label = "panes" },
 	{ keys = "esc", label = "close" },
 }
 
@@ -80,8 +74,6 @@ local JIRA_HINTS = {
 	{ keys = "ctrl+b", label = "browser" },
 	{ keys = "ctrl+r", label = "refresh" },
 	{ keys = "ctrl+y", label = "branch type" },
-	{ keys = "ctrl+t", label = "worktrunk" },
-	{ keys = "ctrl+g", label = "panes" },
 	{ keys = "esc", label = "close" },
 }
 

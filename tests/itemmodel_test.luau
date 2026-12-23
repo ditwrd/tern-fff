@@ -227,8 +227,8 @@ do
 	eq("view: no matches shown", itemmodel.view(st, "worktrees", "zzqx", 5).shown, 0)
 	eq("view: worktrees placeholder", v.placeholder, "worktrunk branch, #pr, or :command")
 	eq("view: prs placeholder", itemmodel.view(st, "prs", "", 1).placeholder, "pull request title, #number, branch")
-	eq("view: worktrees hint count", #v.hints, 8)
-	eq("view: prs hint count", #itemmodel.view(st, "prs", "", 1).hints, 7)
+	eq("view: worktrees hint count", #v.hints, 5)
+	eq("view: prs hint count", #itemmodel.view(st, "prs", "", 1).hints, 4)
 end
 
 do
@@ -447,12 +447,6 @@ do
 	eq("jira bar existing: switch text", v.bar_text, "↵ switch to feat/PLAT-1-x")
 end
 
--- hints: ctrl+j opens Jira from worktrees and PRs
-do
-	local st = itemmodel.new()
-	check("hints: worktrees has ctrl+j", has_hint(itemmodel.view(st, "worktrees", "", 1).hints, "ctrl+j"))
-	check("hints: prs has ctrl+j", has_hint(itemmodel.view(st, "prs", "", 1).hints, "ctrl+j"))
-end
 -- count: jira counts issue rows, other modes count items
 do
 	local st = itemmodel.new()
