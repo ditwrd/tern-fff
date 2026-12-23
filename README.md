@@ -21,6 +21,7 @@ What it adds over Tern's built-in navigator:
 - **All machines.** Panes on remote Tern hosts are listed under `<host> · <space>`, and focus works across hosts.
 - **Directories.** Queries also search directories under configured roots and open a match in a new tab.
 - **Pin and jump back.** Pinned panes rank first. One command toggles between the last two panes.
+- **Jira.** Browse your open Jira issues and turn one into a worktree branch.
 
 ```mermaid
 graph LR
@@ -70,6 +71,28 @@ Run **Worktrunk and PRs...** to list the git worktrees and open pull requests of
 
 Typed names follow git rules: spaces become `-`, characters git forbids are dropped.
 
+## Jira
+
+Press **Ctrl+J** in any picker mode. The command palette also has **Jira issues...** (no key bound).
+
+Jira mode needs `twg`, the Atlassian Teamwork Graph CLI, on `PATH`. Log in once with `twg login` (browser OAuth). The plugin stores no token and never runs `twg login` itself. When you are logged out, the list shows one row: `Not logged in. Press Enter to run twg login`. Enter types `twg login` into the focused pane, so you finish the browser login there. A busy pane opens a new space instead.
+
+The default list is your open issues: assigned to you, not Done, newest update first, up to 50 rows. Typing filters that list locally. The last list stays in memory for the session. It shows at once and refreshes in the background. Nothing is written to disk.
+
+| Key | Action |
+|-----|--------|
+| Enter | Switch to the worktree whose branch contains the issue key. If there is none, create `type/KEY-slug` with `wt switch -c` in the focused pane. A busy pane opens a new space instead. |
+| Shift+Enter | Same as Enter, in a new space. |
+| Ctrl+Y | Cycle the branch type for the selected issue: feat, fix, hotfix, chore. Refused once a worktree holds the key. |
+| Ctrl+B | Open the selected issue in the browser. |
+| Ctrl+R | Refresh the list. |
+| `/text` | Search Jira on the server for `text`: 20 rows, after a 0.4 s pause. |
+| `KEY-123` | Fetch one issue by key when it is not in the list. |
+
+Branch names look like `fix/PLAT-123-login-redirect`: the type, the issue key, then the summary as a lowercase slug of at most 40 characters. The type comes from the issue type: Bug gives `fix`, Hotfix gives `hotfix`, anything else gives `feat`. The footer bar shows the action and branch Enter will use, for example `↵ create feat/PLAT-123-...`.
+
+Jira mode works for the repo that holds the focused pane, as worktrunk mode does. `wt` runs on this machine, so a pane on a remote host has no repo here. On such a pane, Enter does nothing.
+
 ## Helper binary
 
 The matcher is a Rust helper, `fff-nav-match`. It is not in the repository.
@@ -115,10 +138,13 @@ tern-fff/
 │   ├── Cargo.toml
 │   └── build.sh
 ├── lib/
+│   ├── branch.luau
 │   ├── collect.luau
 │   ├── dirs.luau
 │   ├── focus.luau
 │   ├── helper.luau
+│   ├── issue.luau
+│   ├── jira.luau
 │   ├── match.luau
 │   ├── model.luau
 │   └── state.luau
@@ -171,6 +197,7 @@ bash helper/build.sh                            # build bin/fff-nav-match for lo
 - The built-in scorer works on ASCII only, with no typo tolerance and no directory search.
 - Directory search runs on this machine only, not on remote hosts.
 - Remote pane `cwd` is empty until that pane's shell reports it.
+- Jira mode shows one site, the one `twg` is logged into. It needs `twg` on `PATH`.
 
 ## Acknowledgements
 
