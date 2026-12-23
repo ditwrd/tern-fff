@@ -41,7 +41,7 @@ graph LR
 tern plugin install github.com/ditwrd/tern-fff
 ```
 
-Then run **Go to terminal (by cwd)...** from the palette, or bind it. The plugin also provides the `jump-back` and `toggle-pin` commands.
+Then run **Go to terminal (by cwd)...** from the palette, or bind it. The plugin also provides the `jump-back` and `toggle-pin` commands, and **Worktrunk and PRs...** (`ctrl+alt+shift+r`) for switching worktrees and pull requests.
 
 ## Usage
 
@@ -52,6 +52,22 @@ Then run **Go to terminal (by cwd)...** from the palette, or bind it. The plugin
 - `@space`: matches the space name. For remote panes, it also matches the host name.
 - `!program`: matches the running program.
 - `/path`: matches the working directory.
+
+## Worktrunk and PRs
+
+Run **Worktrunk and PRs...** to list the git worktrees and open pull requests of the repo that holds the focused pane. It needs [worktrunk](https://worktrunk.dev) (`wt`). Pull requests also need `gh`. Worktrees show at once, pull requests stream in when `gh` answers. A pull request whose branch already has a worktree shows as one row.
+
+| Key | Action |
+|-----|--------|
+| Enter | Switch the focused pane to the row. It types `wt switch <branch>` (or `wt switch pr:N`) at the prompt. A busy pane, such as an editor, opens a new space instead. |
+| Shift+Enter | Open the row in a new space. |
+| Ctrl+N / Ctrl+Shift+N | Create the branch named by the query, here or in a new space. |
+| Ctrl+X | Remove the selected worktree. Enter confirms, any other key cancels. The main worktree cannot be removed. |
+| Ctrl+B | In PR mode, open the pull request in the browser. In pane mode, pin. |
+| Ctrl+G / Ctrl+T / Ctrl+P | Switch between panes, worktrunk and pull request modes. |
+| `:command` | Run any `wt` command, for example `:merge`. |
+
+Typed names follow git rules: spaces become `-`, characters git forbids are dropped.
 
 ## Helper binary
 
