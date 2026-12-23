@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" alt="fff-nav" width="200" />
+<img src="assets/logo.svg" alt="fff-nav" width="144" />
 
 Fuzzy-jump to any terminal pane by its working directory, across every Tern session.
 
