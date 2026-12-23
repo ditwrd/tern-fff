@@ -126,17 +126,28 @@ local function run_json(label: string, argv: { string }, opts: RunOptions, done:
 end
 
 -- Worktrees of the repo that holds `cwd`. `cb` runs exactly once. On error the
--- list is empty and repo is nil.
+-- list is empty and repo is nil. `--minimal` skips slow status work, but wt
+-- before 0.85 rejects it, so that one failure retries without the flag.
 function M.load_worktrees(cwd: string, cb: (wts: { wt.Worktree }, repo: wt.Repo?, err: string?) -> ())
-	local argv = { "wt", "-C", cwd, "list", "--format", "json", "--minimal" }
-	run_json(WT_LABEL, argv, { timeout_ms = WT_TIMEOUT_MS }, function(doc: any?, err: string?)
-		if err ~= nil then
-			cb({}, nil, err)
-			return
+	local function attempt(minimal: boolean)
+		local argv = { "wt", "-C", cwd, "list", "--format", "json" }
+		if minimal then
+			table.insert(argv, "--minimal")
 		end
-		local wts, repo, perr = wt.parse_list(doc)
-		cb(wts, repo, perr)
-	end)
+		run_json(WT_LABEL, argv, { timeout_ms = WT_TIMEOUT_MS }, function(doc: any?, err: string?)
+			if err ~= nil then
+				if minimal and string.find(err, "unexpected argument", 1, true) ~= nil then
+					attempt(false)
+					return
+				end
+				cb({}, nil, err)
+				return
+			end
+			local wts, repo, perr = wt.parse_list(doc)
+			cb(wts, repo, perr)
+		end)
+	end
+	attempt(true)
 end
 
 -- Open PRs of `repo`, run from its root. `cb` runs exactly once. On success the

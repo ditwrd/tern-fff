@@ -122,6 +122,26 @@ do
 	eq("wt exit: no worktrees", #wts, 0)
 end
 
+-- load_worktrees: wt before 0.85 rejects --minimal, so the call retries without it
+do
+	local calls: { { string } } = {}
+	use(function(argv, _opts, cb)
+		table.insert(calls, argv)
+		if table.find(argv, "--minimal") then
+			cb({ status = 2, stdout = "", stderr = "error: unexpected argument '--minimal' found\n\nUsage: wt list" })
+		else
+			cb({ status = 0, stdout = "WT", stderr = "" })
+		end
+	end)
+	local n, wts, r, err = load_wt("/r")
+	eq("old wt: callback once", n, 1)
+	eq("old wt: no error", err, nil)
+	eq("old wt: two runs", #calls, 2)
+	eq("old wt: retry drops flag", table.find(calls[2], "--minimal"), nil)
+	eq("old wt: worktrees parsed", #wts, 2)
+	eq("old wt: repo found", r ~= nil, true)
+end
+
 -- load_worktrees: missing binary (runner raises)
 do
 	use(function(_argv, _opts, _cb)
