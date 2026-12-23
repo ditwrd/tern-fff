@@ -5,7 +5,6 @@
 
 local model = require("./model")
 local itemmodel = require("./itemmodel")
-local itemview = require("./itemview")
 local actions = require("./actions")
 local branch = require("./branch")
 local repo = require("./repo")
@@ -23,26 +22,8 @@ local function toast(cx: any, level: string, text: string)
 	end)
 end
 
--- Same list the picker shows for the mode and query. The ":" query is a
--- command, not a search, so it lists nothing.
-local function ranked(st: State, mode: Mode, query: string): { wt.Item }
-	if mode == "worktrees" then
-		if string.sub(query, 1, 1) == ":" then
-			return {}
-		end
-		return itemview.rank(wt.worktree_items(st.wts, st.prs), query)
-	end
-	return itemview.rank(wt.pr_items(st.prs, st.wts), query)
-end
-
--- Clamped like the picker, so a stale selection still names a visible row.
-local function selected_item(st: State, mode: Mode, query: string, selected: number): wt.Item?
-	local items = ranked(st, mode, query)
-	if #items == 0 then
-		return nil
-	end
-	return items[math.clamp(selected, 1, #items)]
-end
+-- Same row the picker selects for the mode and query, including the ":" and "#" queries.
+local selected_item = itemmodel.selected_item
 
 -- Both entry points share one tail: origin pane first, or a new space on request.
 local function send(
@@ -97,6 +78,10 @@ function M.create(
 	entries: { model.Entry },
 	new_space: boolean
 ): boolean
+	if itemmodel.pr_query(query) ~= nil then
+		toast(cx, "warning", "Clear the # search to name a branch")
+		return false
+	end
 	local name = branch.normalize(query)
 	if name == nil then
 		toast(cx, "warning", "Type a valid branch name first")
@@ -117,6 +102,10 @@ function M.begin_remove(cx: any, st: State, mode: Mode, query: string, selected:
 	end
 	local item = selected_item(st, mode, query, selected)
 	if item == nil then
+		return false
+	end
+	if item.path == nil then
+		toast(cx, "warning", "No worktree to remove")
 		return false
 	end
 	if item.main then

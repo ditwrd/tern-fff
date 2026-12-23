@@ -210,6 +210,35 @@ do
 	eq(rec.runs[1].text, "wt switch -c feat-new\r", "create in new space types the command")
 end
 
+-- create: a # search is not a branch name
+do
+	local st = new_state({ MAIN }, { PR })
+	local cx, rec = fake_cx(42)
+	local ok = itemact.create(cx, st, "#login", pane(7, "/r/repo"), {}, false)
+	eq(ok, false, "create under a # search returns false")
+	eq(rec.toasts[1].text, "Clear the # search to name a branch", "create under a # search toast text")
+	eq(#rec.runs, 0, "create under a # search types nothing")
+end
+
+-- begin_remove: a PR row without a worktree has nothing to remove
+do
+	local st = new_state({ MAIN }, { PR })
+	local cx, rec = fake_cx(42)
+	local ok = itemact.begin_remove(cx, st, "worktrees", "#12", 1)
+	eq(ok, false, "removing a PR row with no worktree returns false")
+	eq(rec.toasts[1].text, "No worktree to remove", "no-worktree refusal toast text")
+	eq(st.confirm, nil, "PR row with no worktree is not armed")
+end
+
+-- activate: Enter on a # search result for a PR without a worktree types `wt switch pr:N`
+do
+	local st = new_state({ MAIN }, { PR })
+	local cx, rec = fake_cx(42)
+	local ok = itemact.activate(cx, st, "worktrees", "#12", 1, pane(7, "/r/repo"), {}, false)
+	eq(ok, true, "activate on a # search result returns true")
+	eq(rec.runs[1].text, "wt switch pr:12\r", "activate on a # search result switches to the PR")
+end
+
 -- begin_remove: the main worktree is refused with a warning, nothing is armed
 do
 	local st = new_state({ MAIN, FEAT }, {})

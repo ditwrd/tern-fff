@@ -126,10 +126,35 @@ local function is_command(query: string): boolean
 	return string.sub(query, 1, 1) == ":"
 end
 
+-- "#" in worktrees mode searches open pull requests instead of worktrees: "#123"
+-- by number, "#auth" by title, branch or author, a bare "#" lists them all.
+-- Returns the text to rank PRs by, or nil when the query is not a PR search.
+function M.pr_query(query: string): string?
+	if string.sub(query, 1, 1) ~= "#" then
+		return nil
+	end
+	local rest = string.match(string.sub(query, 2), "^%s*(.-)%s*$") or ""
+	if string.match(rest, "^%d+$") ~= nil then
+		return "#" .. rest
+	end
+	return rest
+end
+
+-- The text rows are ranked and highlighted by.
+local function needle(mode: Mode, query: string): string
+	if mode == "worktrees" then
+		return M.pr_query(query) or query
+	end
+	return query
+end
+
 function M.items(st: State, mode: Mode, query: string): { wt.Item }
 	if mode == "worktrees" then
 		if is_command(query) then
 			return {}
+		end
+		if M.pr_query(query) ~= nil then
+			return itemview.rank(wt.pr_items(st.prs, st.wts), needle(mode, query))
 		end
 		return itemview.rank(wt.worktree_items(st.wts, st.prs), query)
 	end
@@ -166,6 +191,9 @@ local function bar_for(st: State, mode: Mode, query: string): (string, string)
 	if mode ~= "worktrees" or query == "" then
 		return "", ""
 	end
+	if M.pr_query(query) ~= nil then
+		return "Pull requests: ↵ switches to the selected one", "info"
+	end
 	if is_command(query) then
 		local command = wt.colon_command(string.sub(query, 2))
 		if command == nil then
@@ -182,7 +210,7 @@ function M.view(st: State, mode: Mode, query: string, selected: number): View
 	local shown = math.min(total, MAX_ROWS)
 	local rows: { itemview.ItemRow } = {}
 	for i = 1, shown do
-		rows[i] = itemview.row(items[i], query, i)
+		rows[i] = itemview.row(items[i], needle(mode, query), i)
 	end
 	local text, kind = bar_for(st, mode, query)
 	local worktrees = mode == "worktrees"

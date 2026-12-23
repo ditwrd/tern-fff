@@ -190,6 +190,26 @@ do
 	eq("items prs: no match", #itemmodel.items(st, "prs", "zzqx"), 0)
 end
 
+-- items: "#" in worktrees mode searches PRs by number, title, branch or author
+do
+	reset()
+	fake(WT_OK, PRS_OK)
+	local loaded = itemmodel.new()
+	itemmodel.load(loaded, "/r/feat", function() end)
+	eq("pr search: bare # lists every PR", #itemmodel.items(loaded, "worktrees", "#"), 1)
+	eq("pr search: number", #itemmodel.items(loaded, "worktrees", "#12"), 1)
+	eq("pr search: wrong number", #itemmodel.items(loaded, "worktrees", "#99"), 0)
+	eq("pr search: title word", #itemmodel.items(loaded, "worktrees", "#login"), 1)
+	eq("pr search: author", #itemmodel.items(loaded, "worktrees", "# ana"), 1)
+	local hit = itemmodel.items(loaded, "worktrees", "#12")[1]
+	eq("pr search: row is a PR", hit and hit.kind, "pr")
+	eq("pr search: PR with a worktree keeps its path", hit and hit.path, "/r/feat")
+	eq("pr search: no match", #itemmodel.items(loaded, "worktrees", "#zzqx"), 0)
+	eq("pr search: no # means worktrees", #itemmodel.items(loaded, "worktrees", ""), 2)
+	eq("pr search: bar text", itemmodel.view(loaded, "worktrees", "#12", 1).bar_text, "Pull requests: ↵ switches to the selected one")
+	eq("pr search: no create hint", itemmodel.view(loaded, "worktrees", "#login", 1).bar_text:find("ctrl+n", 1, true), nil)
+end
+
 -- view: selection clamps, rows are capped, placeholders per mode
 do
 	reset()
