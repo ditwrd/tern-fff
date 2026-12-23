@@ -15,6 +15,8 @@ local model = require("./lib/model")
 local tree = require("./lib/tree")
 local state = require("./lib/state")
 local once = require("./lib/once")
+local itemmodel = require("./lib/itemmodel")
+local itemact = require("./lib/itemact")
 
 local MOUNT = "fff-nav"
 local MAX_SHOWN = 200
@@ -82,6 +84,9 @@ type Picker = {
 	phase: Phase,
 	dir_error: once.Latch, -- settles on the first directory-search error toast
 	ui_font: number, -- Tern UI font size in px; 13 is the design size
+	mode: string, -- "panes" | "worktrees" | "prs"
+	origin: model.Entry?, -- pane focused when the picker opened; its cwd is the repo
+	items: itemmodel.State, -- worktrunk and PR state, loaded on first worktrees/prs open
 }
 
 -- Toasts raised from callbacks that carry no cx. The next event handler
@@ -265,6 +270,29 @@ end
 -- rows are leaves that also carry the session and tab crumb. `selected` indexes
 -- `rows`, so it counts header and tab rows too.
 local function build_model(p: Picker): Model
+	if p.mode ~= "panes" then
+		-- View rows are built fresh on every call, so wrapping their arrays in place
+		-- is safe. tern.json.array keeps empty lists as JSON arrays, not objects.
+		local v = itemmodel.view(p.items, p.mode :: itemmodel.Mode, p.query, p.selected)
+		for _, row in v.rows do
+			row.segs = tern.json.array(row.segs)
+			row.parent = tern.json.array(row.parent)
+		end
+		return {
+			ui_font = p.ui_font,
+			query = p.query,
+			mode = p.mode,
+			rows = tern.json.array(v.rows),
+			selected = v.selected,
+			shown = v.shown,
+			total = v.total,
+			placeholder = v.placeholder,
+			hints = tern.json.array(v.hints),
+			empty = v.empty,
+			bar_text = v.bar_text,
+			bar_kind = v.bar_kind,
+		}
+	end
 	local pins = state.pins()
 	local grouped = tree_mode(p)
 	local rows: { Row } = {}
@@ -372,7 +400,7 @@ local function build_model(p: Picker): Model
 			crumb = "",
 		})
 	end
-	return { ui_font = p.ui_font, query = p.query, rows = tern.json.array(rows), selected = selected_row, shown = #p.visible, total = total }
+	return { ui_font = p.ui_font, query = p.query, mode = "panes", rows = tern.json.array(rows), selected = selected_row, shown = #p.visible, total = total }
 end
 
 local function push(p: Picker)
@@ -480,16 +508,43 @@ local function refresh(p: Picker, value: string)
 			end
 			p.pane_hits = hits
 			rebuild_visible(p)
-			p.selected = initial_selection(p)
-			push(p)
+			-- Pane hits still land while another mode is showing, so ctrl+g is ready;
+			-- only panes mode owns the selection and the repaint.
+			if p.mode == "panes" then
+				p.selected = initial_selection(p)
+				push(p)
+			end
 		end
 	)
 	schedule_dirs(p, my)
 end
 
--- Moves over visible entries only, so header and tab rows are skipped.
+-- Switches the picker between panes and the worktrunk modes. Worktrees and PRs
+-- share one item load per picker; itemmodel.load is a no-op once it has run.
+-- Back in panes mode, refresh re-ranks against the current query, since typing
+-- in another mode leaves the pane hits stale.
+local function enter_mode(p: Picker, mode: string)
+	p.mode = mode
+	p.selected = 1
+	if mode ~= "panes" then
+		itemmodel.load(p.items, p.origin and p.origin.cwd, function()
+			push(p)
+		end)
+	else
+		refresh(p, p.query)
+	end
+	push(p)
+end
+
+-- Moves over the rows the picker shows: visible entries in panes mode (header
+-- and tab rows are skipped), ranked items in the worktrunk modes.
 local function move(p: Picker, delta: number)
-	local n = #p.visible
+	local n: number
+	if p.mode == "panes" then
+		n = #p.visible
+	else
+		n = #itemmodel.items(p.items, p.mode :: itemmodel.Mode, p.query)
+	end
 	if n == 0 then
 		return
 	end
@@ -507,17 +562,22 @@ local function toggle_pin(p: Picker, index: number)
 end
 
 -- Removes the mount before acting. tern.ui.unmount does not call `closed`,
--- so the picker state is torn down here.
-local function activate(p: Picker, cx: any, index: number)
-	local e = p.visible[index]
-	if e == nil then
-		return
-	end
+-- so the picker state is torn down here. Every action that leaves the picker
+-- goes through this, so `active` never points at a mounted-then-gone picker.
+local function close_picker(p: Picker)
 	p.phase = "closed"
 	tern.ui.unmount(MOUNT)
 	if active == p then
 		active = nil
 	end
+end
+
+local function activate(p: Picker, cx: any, index: number)
+	local e = p.visible[index]
+	if e == nil then
+		return
+	end
+	close_picker(p)
 	if e.kind == "pane" then
 		focus.navigate(cx, e, p.entries)
 	else
@@ -525,23 +585,120 @@ local function activate(p: Picker, cx: any, index: number)
 	end
 end
 
-local function on_event(p: Picker, ev: any, cx: any)
-	if ev.ev == "input" then
-		refresh(p, ev.value)
-	elseif ev.ev == "shortcut" then
-		if ev.value == "up" then
-			move(p, -1)
-		elseif ev.value == "down" then
-			move(p, 1)
-		elseif ev.value == "activate" then
+-- Shortcuts that switch the picker's list. They work in every mode.
+local SHORTCUT_MODES: { [string]: string } = {
+	mode_panes = "panes",
+	mode_worktrees = "worktrees",
+	mode_prs = "prs",
+}
+
+-- Activate in a worktrunk mode. An armed remove bar makes it confirm the
+-- removal; otherwise the selected item is switched to. The picker closes first.
+local function item_activate(p: Picker, cx: any, index: number)
+	p.selected = index
+	close_picker(p)
+	if p.items.confirm ~= nil then
+		itemact.confirm_remove(cx, p.items, p.origin, p.entries)
+	else
+		itemact.activate(cx, p.items, p.mode :: itemmodel.Mode, p.query, p.selected, p.origin, p.entries, false)
+	end
+end
+
+-- Keys that only mean something in a worktrunk mode. Panes mode ignores them.
+local function on_item_shortcut(p: Picker, cx: any, name: string)
+	local mode = p.mode :: itemmodel.Mode
+	if name == "new_space" then
+		close_picker(p)
+		itemact.activate(cx, p.items, mode, p.query, p.selected, p.origin, p.entries, true)
+	elseif name == "create" or name == "create_space" then
+		-- A refused name keeps the picker open so the user can fix it.
+		if mode == "worktrees" and itemact.create(cx, p.items, p.query, p.origin, p.entries, name == "create_space") then
+			close_picker(p)
+		end
+	elseif name == "remove" then
+		if mode == "worktrees" then
+			itemact.begin_remove(cx, p.items, mode, p.query, p.selected)
+		end
+		push(p)
+	elseif name == "ctrlb" then
+		if mode == "prs" then
+			close_picker(p)
+			itemact.browser(cx, p.items, mode, p.query, p.selected)
+		end
+	end
+end
+
+local function on_shortcut(p: Picker, cx: any, name: string)
+	local target = SHORTCUT_MODES[name]
+	if target ~= nil then
+		p.items.confirm = nil
+		-- Drops pane rank and directory callbacks still in flight from the old mode.
+		p.seq += 1
+		enter_mode(p, target)
+		return
+	end
+	if name == "cancel" then
+		-- The first Esc only disarms the remove bar; the next one closes.
+		if p.items.confirm ~= nil then
+			p.items.confirm = nil
+			push(p)
+		else
+			close_picker(p)
+		end
+		return
+	end
+	if name == "activate" then
+		if p.mode == "panes" then
 			activate(p, cx, p.selected)
-		elseif ev.value == "ctrlb" then
+		else
+			item_activate(p, cx, p.selected)
+		end
+		return
+	end
+	if p.items.confirm ~= nil then
+		-- Any other key disarms the remove bar first. new_space only disarms.
+		p.items.confirm = nil
+		push(p)
+		if name == "new_space" then
+			return
+		end
+	end
+	if name == "up" then
+		move(p, -1)
+	elseif name == "down" then
+		move(p, 1)
+	elseif p.mode == "panes" then
+		if name == "ctrlb" then
 			toggle_pin(p, p.selected)
 		end
+	else
+		on_item_shortcut(p, cx, name)
+	end
+end
+
+local function on_event(p: Picker, ev: any, cx: any)
+	if ev.ev == "input" then
+		if p.mode == "panes" then
+			refresh(p, ev.value)
+		else
+			-- Item modes match in Luau without the helper, so no rank callback is needed.
+			p.seq += 1
+			p.query = ev.value
+			p.parsed = match.parse_query(ev.value)
+			p.selected = 1
+			p.items.confirm = nil
+			push(p)
+		end
+	elseif ev.ev == "shortcut" then
+		on_shortcut(p, cx, ev.value)
 	elseif ev.ev == "click" then
 		local i = tonumber(ev.value)
 		if i ~= nil then
-			activate(p, cx, i)
+			if p.mode == "panes" then
+				activate(p, cx, i)
+			else
+				item_activate(p, cx, i)
+			end
 		end
 	end
 	flush(cx)
@@ -561,7 +718,7 @@ local function on_helper(path: string?, err: string?, cx: any?)
 	end
 	if path ~= nil then
 		table.insert(pending, { level = "info", text = HELPER_READY_TEXT })
-		if active ~= nil and active.phase == "open" then
+		if active ~= nil and active.phase == "open" and active.mode == "panes" then
 			refresh(active, active.query)
 		end
 	else
@@ -589,12 +746,20 @@ local function ui_font_size(cx: any): number
 	return math.clamp(math.floor(size + 0.5), 8, 40)
 end
 
-local function open(cx: any)
+local function open(cx: any, mode: string?)
 	local previous = active
 	if previous ~= nil then
 		previous.phase = "closed"
 	end
 	local entries = collect.collect(cx)
+	-- The pane focused when the picker opened is the repo for worktrunk modes.
+	local origin: model.Entry? = nil
+	for _, e in entries do
+		if e.focused and e.kind == "pane" then
+			origin = e
+			break
+		end
+	end
 	local p: Picker = {
 		entries = entries,
 		home = tern.getenv("HOME"),
@@ -611,8 +776,14 @@ local function open(cx: any)
 		phase = "opening",
 		dir_error = once.new(),
 		ui_font = ui_font_size(cx),
+		mode = mode or "panes",
+		origin = origin,
+		items = itemmodel.new(),
 	}
 	active = p
+	if p.mode ~= "panes" then
+		enter_mode(p, p.mode)
+	end
 	refresh(p, "")
 	tern.ui.mount(MOUNT, {
 		ui = "main",
@@ -702,6 +873,18 @@ tern.command({
 	keys = { "ctrl+alt+shift+i" },
 	run = function(cx: any)
 		focus.jump_back(cx)
+	end,
+})
+
+tern.command({
+	id = "open-worktrees",
+	title = "Worktrunk and PRs...",
+	available = function(_cx: any): boolean
+		return true
+	end,
+	keys = { "ctrl+alt+shift+r" },
+	run = function(cx: any)
+		open(cx, "worktrees")
 	end,
 })
 
