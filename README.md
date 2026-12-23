@@ -10,6 +10,10 @@ Fuzzy-jump to any terminal pane by its working directory, across every Tern sess
 
 </div>
 
+<div align="center">
+  <img src="assets/screenshots/panes.png" alt="The picker lists panes as a tree of space, tab and pane, with a mode bar for panes, worktrunk, prs and jira" width="680" />
+</div>
+
 ## What is this?
 
 `fff-nav` is a [Tern](https://docs.stencil.so/tern) plugin. It opens a live fuzzy picker over every terminal pane and matches on working directory, session (space), tab, program and title.
@@ -46,6 +50,10 @@ Then run **Go to terminal (by cwd)...** from the palette, or bind it. The plugin
 
 ## Usage
 
+The bar at the top shows the four modes and their keys: panes (`Ctrl+G`), worktrunk (`Ctrl+T`), PRs (`Ctrl+P`) and Jira (`Ctrl+J`).
+
+<img src="assets/screenshots/search.png" alt="Typing api filters the panes to a flat list with the matched characters highlighted" width="560" />
+
 **Live query.** Rows re-rank and re-highlight on every keystroke. Up/Down move over rows (group headers are skipped). Enter goes to the pane or opens the directory. In the picker, Ctrl+B pins or unpins the selected terminal.
 
 **Query syntax.** Plain words fuzzy-match the whole row. Tokens with a prefix are substring filters on one field:
@@ -57,6 +65,10 @@ Then run **Go to terminal (by cwd)...** from the palette, or bind it. The plugin
 ## Worktrunk and PRs
 
 Run **Worktrunk and PRs...** to list the git worktrees and open pull requests of the repo that holds the focused pane. It needs [worktrunk](https://worktrunk.dev) (`wt`). Pull requests also need `gh`. Worktrees show at once, pull requests stream in when `gh` answers. A pull request whose branch already has a worktree shows as one row.
+
+<img src="assets/screenshots/worktrunk.png" alt="Worktrunk mode lists the repo's worktrees with their branch and pull request title" width="560" />
+
+<img src="assets/screenshots/prs.png" alt="PR mode lists open pull requests with number, branch and title" width="560" />
 
 | Key | Action |
 |-----|--------|
@@ -78,6 +90,8 @@ Press **Ctrl+J** in any picker mode. The command palette also has **Jira issues.
 Jira mode needs `twg`, the Atlassian Teamwork Graph CLI, on `PATH`. Log in once with `twg login` (browser OAuth). The plugin stores no token and never runs `twg login` itself. When you are logged out, the list shows one row: `Not logged in. Press Enter to run twg login`. Enter types `twg login` into the focused pane, so you finish the browser login there. A busy pane opens a new space instead.
 
 The default list is your open issues: assigned to you, not Done, newest update first, up to 50 rows. Typing filters that list locally. The last list stays in memory for the session. It shows at once and refreshes in the background. Nothing is written to disk.
+
+<img src="assets/screenshots/jira.png" alt="Jira mode lists open issues, and the footer shows the branch that Enter creates" width="560" />
 
 | Key | Action |
 |-----|--------|
