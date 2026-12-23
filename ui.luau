@@ -24,7 +24,7 @@ type Row = {
 	crumb: string,
 }
 
--- Footer hints, one kbd key and its label each.
+-- Footer hints for panes mode, used when the model sends none. One kbd key and its label each.
 local HINTS = {
 	{ keys = "^v", label = "move" },
 	{ keys = "↵", label = "open" },
@@ -41,6 +41,16 @@ local TIPS = {
 	{ keys = "/api", note = "panes whose directory matches api" },
 }
 
+-- Header chip text per mode. Worktrees mode is the worktrunk (wt) tool.
+local MODE_LABELS: { [string]: string } = {
+	panes = "panes",
+	worktrees = "worktrunk",
+	prs = "prs",
+}
+
+-- Input placeholder when the model sends none: today's text.
+local DEFAULT_PLACEHOLDER = "terminal name, /cwd, @session, !program"
+
 local payloads: { [string]: string } = {}
 local row_keys: { string } = {}
 
@@ -51,6 +61,12 @@ local last_sigs: { string } = {}
 local last_sel = 0
 local last_query: string? = nil
 local last_count: string? = nil
+local last_mode: string? = nil
+local last_placeholder: string? = nil
+local last_hints_sig: string? = nil
+local last_bar_text: string? = nil
+local last_bar_kind: string? = nil
+local hint_keys: { string } = {}
 
 local function segs_sig(segs: { Seg }): string
 	local out: { string } = {}
@@ -170,13 +186,18 @@ local function render_row(ui: any, rk: string, row: Row, selected: boolean)
 	end
 end
 
--- Empty list: the no-results message with tips, or a plain note when the
+-- Empty list: the model's own text when it sends some (worktrunk and PR
+-- modes), else the no-results message with tips, or a plain note when the
 -- query is empty and there are no panes at all.
-local function render_empty(ui: any, query: string)
+local function render_empty(ui: any, query: string, text: string)
 	ui.el("empty", "list", "li")
 	ui.attr("empty", "role", "presentation")
 	ui.classes("empty", "fff-empty")
 	add_key("empty")
+	if text ~= "" then
+		ui.text("empty", text)
+		return
+	end
 	if query == "" then
 		ui.text("empty", "No panes to show")
 		return
@@ -202,6 +223,79 @@ local function render_empty(ui: any, query: string)
 	end
 end
 
+-- Footer hints, rebuilt only when they change. Removing a hint key also drops
+-- its children.
+local function hint_sig(hints: { { keys: string, label: string } }): string
+	local out: { string } = {}
+	for _, hint in hints do
+		table.insert(out, hint.keys .. "\1" .. hint.label)
+	end
+	return table.concat(out, "\2")
+end
+
+local function sync_hints(ui: any, hints: { { keys: string, label: string } })
+	local sig = hint_sig(hints)
+	if sig == last_hints_sig then
+		return
+	end
+	last_hints_sig = sig
+	for _, k in hint_keys do
+		ui.remove(k)
+	end
+	hint_keys = {}
+	for i, hint in ipairs(hints) do
+		local hk = "h" .. tostring(i)
+		table.insert(hint_keys, hk)
+		ui.el(hk, "foot", "span")
+		ui.classes(hk, "fff-hint")
+		ui.el(hk .. "k", hk, "span")
+		ui.classes(hk .. "k", "fff-kbd")
+		ui.text(hk .. "k", hint.keys)
+		ui.el(hk .. "l", hk, "span")
+		ui.text(hk .. "l", hint.label)
+	end
+end
+
+-- Mode chip and placeholder. Without a mode the chip stays hidden and the
+-- placeholder is today's text, so a panes-only model renders as before.
+local function sync_head(ui: any, model: any)
+	local mode: string? = model.mode
+	if mode ~= last_mode then
+		last_mode = mode
+		if mode == nil then
+			ui.classes("mode", "fff-mode fff-mode-off")
+			ui.text("mode", "")
+		else
+			ui.classes("mode", "fff-mode")
+			ui.text("mode", MODE_LABELS[mode] or mode)
+		end
+	end
+	local placeholder: string = model.placeholder or DEFAULT_PLACEHOLDER
+	if placeholder ~= last_placeholder then
+		ui.attr("q", "placeholder", placeholder)
+		last_placeholder = placeholder
+	end
+end
+
+-- The bar above the footer. A confirm strip takes the accent; info stays
+-- muted. Empty text hides it.
+local function sync_bar(ui: any, model: any)
+	local text: string = model.bar_text or ""
+	local kind: string = model.bar_kind or ""
+	if text == last_bar_text and kind == last_bar_kind then
+		return
+	end
+	last_bar_text = text
+	last_bar_kind = kind
+	if text == "" then
+		ui.classes("bar", "fff-bar fff-bar-off")
+		ui.text("bar", "")
+		return
+	end
+	ui.classes("bar", if kind == "confirm" then "fff-bar fff-bar-confirm" else "fff-bar fff-bar-info")
+	ui.text("bar", text)
+end
+
 local function scroll_to(ui: any, target: string)
 	-- After the rebuild, so layout has settled.
 	ui.after(0, function(u: any)
@@ -220,6 +314,9 @@ local function sync(ui: any, model: any)
 		ui.text("count", count)
 		last_count = count
 	end
+	sync_head(ui, model)
+	sync_bar(ui, model)
+	sync_hints(ui, model.hints or HINTS)
 	local rows: { Row } = model.rows or {}
 	local sigs: { string } = {}
 	local same = #rows > 0 and #rows == #last_rows
@@ -259,7 +356,7 @@ local function sync(ui: any, model: any)
 	last_sel = model.selected
 	if #rows == 0 then
 		last_rows = {}
-		render_empty(ui, query)
+		render_empty(ui, query, model.empty or "")
 		return
 	end
 	local selected_key: string? = nil
@@ -289,6 +386,12 @@ return {
 		last_sel = 0
 		last_query = nil
 		last_count = nil
+		last_mode = nil
+		last_placeholder = nil
+		last_hints_sig = nil
+		last_bar_text = nil
+		last_bar_kind = nil
+		hint_keys = {}
 		ui.el("root", "", "section")
 		ui.classes("root", "fff-root")
 		ui.el("card", "root", "div")
@@ -297,15 +400,26 @@ return {
 		ui.classes("head", "fff-head")
 		ui.el("glass", "head", "span")
 		ui.classes("glass", "fff-search")
+		ui.el("mode", "head", "span")
+		ui.classes("mode", "fff-mode fff-mode-off")
 		ui.el("q", "head", "input")
 		ui.classes("q", "fff-input")
-		ui.attr("q", "placeholder", "terminal name, /cwd, @session, !program")
 		ui.attr("q", "aria-label", "Find a terminal")
 		ui.bind("q", "input")
 		ui.shortcut("q", "up", "up")
 		ui.shortcut("q", "down", "down")
 		ui.shortcut("q", "enter", "activate")
+		ui.shortcut("q", "ctrl+o", "activate")
+		ui.shortcut("q", "shift+enter", "new_space", { label = "Open in new space", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+shift+o", "new_space")
 		ui.shortcut("q", "ctrl+b", "ctrlb", { label = "Pin/unpin selected terminal", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+g", "mode_panes", { label = "Panes mode", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+t", "mode_worktrees", { label = "Worktrunk mode", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+p", "mode_prs", { label = "PRs mode", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+n", "create", { label = "Create branch and switch", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+shift+n", "create_space", { label = "Create branch in new space", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+x", "remove", { label = "Remove worktree", category = "fff-nav" })
+		ui.shortcut("q", "escape", "cancel", { label = "Cancel", category = "fff-nav" })
 		ui.el("count", "head", "span")
 		ui.classes("count", "fff-count")
 		ui.attr("count", "aria-live", "polite")
@@ -313,18 +427,10 @@ return {
 		ui.attr("list", "role", "listbox")
 		ui.attr("list", "aria-label", "Terminals")
 		ui.classes("list", "fff-list")
+		ui.el("bar", "card", "div")
+		ui.classes("bar", "fff-bar fff-bar-off")
 		ui.el("foot", "card", "div")
 		ui.classes("foot", "fff-foot")
-		for i, hint in ipairs(HINTS) do
-			local hk = "h" .. tostring(i)
-			ui.el(hk, "foot", "span")
-			ui.classes(hk, "fff-hint")
-			ui.el(hk .. "k", hk, "span")
-			ui.classes(hk .. "k", "fff-kbd")
-			ui.text(hk .. "k", hint.keys)
-			ui.el(hk .. "l", hk, "span")
-			ui.text(hk .. "l", hint.label)
-		end
 		sync(ui, model)
 		ui.after(0, function(u: any)
 			u.focus("q")

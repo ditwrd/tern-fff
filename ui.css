@@ -111,6 +111,19 @@
 	font-variant-numeric: tabular-nums;
 }
 
+/* Mode label, next to the search glass. Hidden when the model sends no mode. */
+.fff-root .fff-mode {
+	flex: 0 0 auto;
+	padding: 0 6px;
+	line-height: 18px;
+	border-radius: 4px;
+	font-family: var(--mono, ui-monospace, monospace);
+	font-size: 11px;
+	color: var(--t2);
+	background: color-mix(in srgb, var(--t1) 7%, transparent);
+}
+.fff-root .fff-mode.fff-mode-off { display: none; }
+
 /* List */
 .fff-root .fff-list {
 	flex: 1 1 auto;
@@ -270,6 +283,11 @@
 .fff-root .fff-k-shell { --tone: var(--t2, #55575f); }
 .fff-root .fff-k-other { --tone: var(--t1, #1b1c20); }
 .fff-root .fff-k-dir { --tone: var(--t3, #8a8a92); }
+/* Worktrunk and PR rows: same tone pattern as the program chips. */
+.fff-root .fff-k-pr { --tone: var(--accent); }
+.fff-root .fff-k-pr-draft { --tone: var(--t3); }
+.fff-root .fff-k-wt { --tone: var(--t2); }
+.fff-root .fff-k-main { --tone: var(--t1); }
 
 /* Path: basename bold and never cut; the parent shrinks from the left with an
  * ellipsis. */
@@ -434,4 +452,21 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+}
+
+/* Bar above the footer. Info is muted; a confirm strip takes the accent.
+ * Hidden when the model sends no bar text. */
+.fff-root .fff-bar {
+	flex: 0 0 auto;
+	box-sizing: border-box;
+	padding: 6px 14px;
+	line-height: 18px;
+	font-size: 11.5px;
+	border-top: 1px solid var(--l2);
+}
+.fff-root .fff-bar.fff-bar-off { display: none; }
+.fff-root .fff-bar.fff-bar-info { color: var(--t2); }
+.fff-root .fff-bar.fff-bar-confirm {
+	color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
