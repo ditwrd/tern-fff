@@ -5,6 +5,7 @@
 
 local model = require("./model")
 local itemmodel = require("./itemmodel")
+local itemview = require("./itemview")
 local actions = require("./actions")
 local branch = require("./branch")
 local repo = require("./repo")
@@ -39,6 +40,41 @@ local function send(
 	return actions.switch_pane(cx, origin, entries, target)
 end
 
+-- Jira rows: Enter types `wt switch` for the worktree that holds the issue key,
+-- or `wt switch -c` for the derived branch. A logged-out twg is typed as its login.
+local function activate_jira(
+	cx: any,
+	st: State,
+	found: wt.Repo,
+	query: string,
+	selected: number,
+	origin: model.Entry?,
+	entries: { model.Entry },
+	new_space: boolean
+): boolean
+	local state = itemmodel.jira_state(st, query)
+	if state == "logged_out" then
+		return send(cx, origin, entries, actions.target_for_command(found, "twg login", ""), new_space)
+	end
+	if state ~= nil then
+		toast(cx, "info", itemview.STATE_TEXT[state])
+		return false
+	end
+	local iss = itemmodel.selected_issue(st, query, selected)
+	if iss == nil then
+		return false
+	end
+	local name, exists = itemmodel.jira_branch(st, iss)
+	if exists then
+		for _, item in wt.worktree_items(st.wts, st.prs) do
+			if item.branch == name then
+				return send(cx, origin, entries, actions.target_for(found, item), new_space)
+			end
+		end
+	end
+	return send(cx, origin, entries, actions.target_for_command(found, wt.create_command(name), name), new_space)
+end
+
 function M.activate(
 	cx: any,
 	st: State,
@@ -52,6 +88,9 @@ function M.activate(
 	local found = st.repo
 	if found == nil then
 		return false
+	end
+	if mode == "jira" then
+		return activate_jira(cx, st, found, query, selected, origin, entries, new_space)
 	end
 	if mode == "worktrees" and string.sub(query, 1, 1) == ":" then
 		local command = wt.colon_command(string.sub(query, 2))
@@ -132,7 +171,27 @@ function M.confirm_remove(cx: any, st: State, origin: model.Entry?, entries: { m
 	return actions.switch_pane(cx, origin, entries, target)
 end
 
+local function open_issue(cx: any, st: State, query: string, selected: number): boolean
+	local iss = itemmodel.selected_issue(st, query, selected)
+	if iss == nil then
+		return false
+	end
+	if iss.url == "" then
+		toast(cx, "error", "No browse URL for " .. iss.key)
+		return false
+	end
+	if repo.open_url(iss.url) then
+		toast(cx, "success", "Opened " .. iss.key .. " in browser")
+		return true
+	end
+	toast(cx, "error", "Could not open " .. iss.key .. " in browser")
+	return false
+end
+
 function M.browser(cx: any, st: State, mode: Mode, query: string, selected: number): boolean
+	if mode == "jira" then
+		return open_issue(cx, st, query, selected)
+	end
 	if mode ~= "prs" then
 		return false
 	end
@@ -151,6 +210,28 @@ function M.browser(cx: any, st: State, mode: Mode, query: string, selected: numb
 	end
 	toast(cx, "error", "Could not open " .. label .. " in browser")
 	return false
+end
+
+-- Cycles the branch type of the selected issue. Refused once a worktree holds
+-- its key: the branch is then that worktree's own, so its name cannot change.
+function M.jira_cycle_type(cx: any, st: State, mode: Mode, query: string, selected: number): boolean
+	if mode ~= "jira" then
+		return false
+	end
+	local iss = itemmodel.selected_issue(st, query, selected)
+	if iss == nil then
+		return false
+	end
+	local _, exists = itemmodel.jira_branch(st, iss)
+	if exists then
+		toast(cx, "info", "Worktree already exists: branch type unchanged")
+		return false
+	end
+	local current = st.jira_types[iss.key] or branch.type_for(iss.type)
+	local next_type = branch.cycle(current)
+	st.jira_types[iss.key] = next_type
+	toast(cx, "info", "Branch type: " .. next_type)
+	return true
 end
 
 return M

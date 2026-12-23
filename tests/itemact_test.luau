@@ -6,6 +6,8 @@ local model = require("../lib/model")
 local repo = require("../lib/repo")
 local wt = require("../lib/wt")
 local itemmodel = require("../lib/itemmodel")
+local issue = require("../lib/issue")
+local itemview = require("../lib/itemview")
 type State = itemmodel.State
 
 local function eq(got: any, want: any, what: string)
@@ -54,6 +56,9 @@ local function new_state(wts: { wt.Worktree }, prs: { wt.Pr }): State
 		loaded = true,
 		load_error = nil,
 		confirm = nil,
+		jira_issues = {},
+		jira_status = "idle",
+		jira_types = {},
 	}
 end
 
@@ -309,6 +314,171 @@ do
 	local before = #opened
 	eq(itemact.browser(cx, st, "worktrees", "", 1), false, "browser in worktrees mode returns false")
 	eq(#opened, before, "browser in worktrees mode opens nothing")
+end
+
+-- Jira: one issue, the branch it maps to, and a worktree already holding its key.
+local ISSUE: issue.Issue = {
+	key = "PLAT-123",
+	summary = "Add login button",
+	status = "In Progress",
+	status_category = "indeterminate",
+	type = "Story",
+	assignee = "Ada",
+	project = "PLAT",
+	updated = "2026-12-22T10:00:00.000+0000",
+	url = "https://example.atlassian.net/browse/PLAT-123",
+}
+local BRANCH = "feat/PLAT-123-add-login-button"
+local WT_PLAT: wt.Worktree = {
+	branch = BRANCH,
+	path = "/r/plat-123",
+	main = false,
+	current = false,
+	previous = false,
+	detached = false,
+	subject = "",
+}
+
+-- A jira-mode State with every field the Jira code reads.
+local function new_jira_state(wts: { wt.Worktree }, issues: { issue.Issue }, status: itemmodel.JiraStatus): State
+	return {
+		repo = REPO,
+		wts = wts,
+		prs = {},
+		loading = false,
+		loaded = true,
+		load_error = nil,
+		gh_error = nil,
+		confirm = nil,
+		jira_issues = issues,
+		jira_status = status,
+		jira_error = nil,
+		jira_search = nil,
+		jira_types = {},
+	}
+end
+
+local function busy_pane(id: number, cwd: string): model.Entry
+	local p = pane(id, cwd)
+	p.busy = true
+	return p
+end
+
+-- jira Enter, no worktree for the key: types `wt switch -c` for the derived branch
+do
+	local st = new_jira_state({ MAIN }, { ISSUE }, "ready")
+	local cx, rec = fake_cx(42)
+	local ok = itemact.activate(cx, st, "jira", "", 1, pane(7, "/r/repo"), {}, false)
+	eq(ok, true, "jira enter without a worktree returns true")
+	eq(rec.runs[1].pane, 7, "jira enter without a worktree types into the origin pane")
+	eq(rec.runs[1].text, wt.create_command(BRANCH) .. "\r", "jira enter without a worktree creates the branch")
+end
+
+-- jira Enter in new space: the space is named after the branch and runs the create
+do
+	local st = new_jira_state({ MAIN }, { ISSUE }, "ready")
+	local cx, rec = fake_cx(42)
+	itemact.activate(cx, st, "jira", "", 1, pane(7, "/r/repo"), {}, true)
+	eq(rec.created[1].name, "repo · " .. BRANCH, "jira enter in new space names it after the branch")
+	eq(rec.created[1].cwd, "/r/repo", "jira enter in new space opens at the repo root")
+	eq(rec.runs[1].pane, 42, "jira enter in new space types into the new pane")
+	eq(rec.runs[1].text, wt.create_command(BRANCH) .. "\r", "jira enter in new space types the create command")
+end
+
+-- jira Enter, worktree already holds the key: switches to it, never creates
+do
+	local st = new_jira_state({ MAIN, WT_PLAT }, { ISSUE }, "ready")
+	local cx, rec = fake_cx(42)
+	local ok = itemact.activate(cx, st, "jira", "", 1, pane(7, "/r/repo"), {}, false)
+	eq(ok, true, "jira enter with a worktree returns true")
+	eq(#rec.runs, 1, "jira enter with a worktree types one command")
+	eq(rec.runs[1].text, "wt switch " .. BRANCH .. "\r", "jira enter with a worktree switches to it")
+end
+
+-- jira Enter, logged out: types the login command into the origin pane
+do
+	local st = new_jira_state({ MAIN }, {}, "logged_out")
+	local cx, rec = fake_cx(42)
+	local ok = itemact.activate(cx, st, "jira", "", 1, pane(7, "/r/repo"), {}, false)
+	eq(ok, true, "jira enter when logged out returns true")
+	eq(rec.runs[1].pane, 7, "jira enter when logged out types into the origin pane")
+	eq(rec.runs[1].text, "twg login\r", "jira enter when logged out types twg login")
+end
+
+-- jira Enter, logged out, busy origin: the login command opens in a new space
+do
+	local st = new_jira_state({ MAIN }, {}, "logged_out")
+	local cx, rec = fake_cx(42)
+	itemact.activate(cx, st, "jira", "", 1, busy_pane(7, "/r/repo"), {}, false)
+	eq(rec.toasts[1].text, "Pane busy: opened a new space", "jira logged out in a busy pane toasts why")
+	eq(rec.created[1].name, "repo", "jira logged out in a busy pane names the space after the repo")
+	eq(rec.runs[1].pane, 42, "jira logged out in a busy pane types into the new pane")
+	eq(rec.runs[1].text, "twg login\r", "jira logged out in a busy pane types twg login")
+end
+
+-- jira Enter, twg missing: toasts the state text and types nothing
+do
+	local st = new_jira_state({ MAIN }, {}, "missing")
+	local cx, rec = fake_cx(42)
+	local ok = itemact.activate(cx, st, "jira", "", 1, pane(7, "/r/repo"), {}, false)
+	eq(ok, false, "jira enter when twg is missing returns false")
+	eq(rec.toasts[1].level, "info", "jira enter when twg is missing toasts info")
+	eq(rec.toasts[1].text, itemview.STATE_TEXT.missing, "jira enter when twg is missing toasts the state text")
+	eq(#rec.runs, 0, "jira enter when twg is missing types nothing")
+end
+
+-- browser in jira mode: opens the issue url and confirms with its key
+do
+	local st = new_jira_state({ MAIN }, { ISSUE }, "ready")
+	local cx, rec = fake_cx(42)
+	local before = #opened
+	local ok = itemact.browser(cx, st, "jira", "", 1)
+	eq(ok, true, "browser in jira mode returns true")
+	eq(#opened, before + 1, "browser in jira mode runs one open")
+	eq(opened[#opened][2], ISSUE.url, "browser in jira mode opens the issue url")
+	eq(rec.toasts[1].level, "success", "browser in jira mode toasts success")
+	eq(rec.toasts[1].text, "Opened PLAT-123 in browser", "browser in jira mode success toast text")
+end
+
+-- browser in jira mode: an issue with no url opens nothing
+do
+	local bare = table.clone(ISSUE)
+	bare.url = ""
+	local st = new_jira_state({ MAIN }, { bare }, "ready")
+	local cx, rec = fake_cx(42)
+	local before = #opened
+	eq(itemact.browser(cx, st, "jira", "", 1), false, "browser in jira mode with no url returns false")
+	eq(#opened, before, "browser in jira mode with no url opens nothing")
+	eq(rec.toasts[1].level, "error", "browser in jira mode with no url toasts an error")
+end
+
+-- jira_cycle_type: Story starts at feat, so the first cycle gives fix, then hotfix
+do
+	local st = new_jira_state({ MAIN }, { ISSUE }, "ready")
+	local cx, rec = fake_cx(42)
+	eq(itemact.jira_cycle_type(cx, st, "jira", "", 1), true, "first jira_cycle_type returns true")
+	eq(st.jira_types["PLAT-123"], "fix", "first jira_cycle_type moves a Story from feat to fix")
+	eq(rec.toasts[1].text, "Branch type: fix", "first jira_cycle_type toasts the new type")
+	eq(itemact.jira_cycle_type(cx, st, "jira", "", 1), true, "second jira_cycle_type returns true")
+	eq(st.jira_types["PLAT-123"], "hotfix", "second jira_cycle_type moves fix to hotfix")
+end
+
+-- jira_cycle_type: refused once a worktree holds the key, type unchanged
+do
+	local st = new_jira_state({ MAIN, WT_PLAT }, { ISSUE }, "ready")
+	local cx, rec = fake_cx(42)
+	eq(itemact.jira_cycle_type(cx, st, "jira", "", 1), false, "jira_cycle_type with a worktree returns false")
+	eq(st.jira_types["PLAT-123"], nil, "jira_cycle_type with a worktree leaves the type unchanged")
+	eq(rec.toasts[1].text, "Worktree already exists: branch type unchanged", "jira_cycle_type with a worktree toast text")
+end
+
+-- jira_cycle_type: outside jira mode it does nothing
+do
+	local st = new_jira_state({ MAIN }, { ISSUE }, "ready")
+	local cx, rec = fake_cx(42)
+	eq(itemact.jira_cycle_type(cx, st, "worktrees", "", 1), false, "jira_cycle_type outside jira mode returns false")
+	eq(st.jira_types["PLAT-123"], nil, "jira_cycle_type outside jira mode leaves the type unchanged")
+	eq(#rec.toasts, 0, "jira_cycle_type outside jira mode toasts nothing")
 end
 
 print("ok")
