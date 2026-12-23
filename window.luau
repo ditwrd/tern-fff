@@ -756,9 +756,11 @@ local function open(cx: any, mode: string?)
 	end
 	local entries = collect.collect(cx)
 	-- The pane focused when the picker opened is the repo for worktrunk modes.
+	-- Entry.focused is per tab, so the session's global focus picks the pane.
 	local origin: model.Entry? = nil
+	local focused_pane = cx.session:focused()
 	for _, e in entries do
-		if e.focused and e.kind == "pane" then
+		if e.kind == "pane" and e.pane == focused_pane then
 			origin = e
 			break
 		end
