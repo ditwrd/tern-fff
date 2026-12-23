@@ -17,6 +17,8 @@ local state = require("./lib/state")
 local once = require("./lib/once")
 local itemmodel = require("./lib/itemmodel")
 local itemact = require("./lib/itemact")
+local jira = require("./lib/jira")
+local issue = require("./lib/issue")
 
 local MOUNT = "fff-nav"
 local MAX_SHOWN = 200
@@ -84,7 +86,7 @@ type Picker = {
 	phase: Phase,
 	dir_error: once.Latch, -- settles on the first directory-search error toast
 	ui_font: number, -- Tern UI font size in px; 13 is the design size
-	mode: string, -- "panes" | "worktrees" | "prs"
+	mode: string, -- "panes" | "worktrees" | "prs" | "jira"
 	origin: model.Entry?, -- pane focused when the picker opened; its cwd is the repo
 	items: itemmodel.State, -- worktrunk and PR state, loaded on first worktrees/prs open
 }
@@ -97,6 +99,13 @@ local fallback_notice = once.new()
 local active: Picker? = nil
 -- Pane focused last. A native focus change sets it as the jump-back target.
 local last_focused: { pane: number, key: string }? = nil
+
+-- Jira issues from the last good list, kept in memory only, so a reopened
+-- picker shows them at once. `jira_inflight` allows one twg run at a time, and
+-- `jira_target` is the picker the next result lands on.
+local jira_cache: { issue.Issue }? = nil
+local jira_inflight: boolean = false
+local jira_target: Picker? = nil
 
 local function flush(cx: any)
 	for _, t in pending do
@@ -409,6 +418,116 @@ local function push(p: Picker)
 	end
 end
 
+-- Writes a list result to one picker. A failed refresh keeps the rows on screen
+-- and toasts; with no rows, the failure is the state row.
+local function apply_jira(p: Picker, res: jira.Result)
+	if res.status == "ok" then
+		p.items.jira_issues = res.issues
+		p.items.jira_status = "ready"
+		p.items.jira_error = nil
+	else
+		local had_rows = #p.items.jira_issues > 0
+		p.items.jira_status = res.status
+		p.items.jira_error = res.err
+		if res.status == "error" and had_rows then
+			table.insert(pending, { level = "warning", text = "Jira refresh failed", sub = res.err })
+		end
+	end
+	if p.phase ~= "closed" then
+		push(p)
+	end
+end
+
+-- Refreshes the open-issues list. "Loading" shows only when there are no rows
+-- to keep on screen. A refresh already in flight is not repeated.
+local function load_jira(p: Picker)
+	if #p.items.jira_issues == 0 then
+		p.items.jira_status = "loading"
+		push(p)
+	end
+	jira_target = p
+	if jira_inflight then
+		return
+	end
+	jira_inflight = true
+	jira.list(jira.LIST_LIMIT, function(res: jira.Result)
+		jira_inflight = false
+		if res.status == "ok" then
+			jira_cache = res.issues
+		end
+		local target = jira_target
+		if target ~= nil then
+			apply_jira(target, res)
+		end
+	end)
+end
+
+-- Jira search and key lookups go to twg after a short pause, so each keystroke
+-- does not start a run. `sleep` is the delay, since a tern.timer started from a
+-- mounted-UI event does not fire until the next UI event (see schedule_dirs).
+local JIRA_DEBOUNCE = "0.4"
+
+local function schedule_jira_search(p: Picker)
+	local kind, text = itemmodel.jira_query(p.query)
+	if kind == "local" then
+		p.items.jira_search = nil
+		return
+	end
+	if kind == "key" then
+		for _, iss in p.items.jira_issues do
+			if iss.key == text then
+				p.items.jira_search = nil
+				return
+			end
+		end
+	end
+	local search: itemmodel.JiraSearch = { query = text, issues = {}, loading = true, error = nil }
+	p.items.jira_search = search
+	if kind == "search" and text == "" then
+		search.loading = false
+		return
+	end
+	local my = p.seq
+	local function body()
+		if p.seq ~= my or p.phase == "closed" then
+			return
+		end
+		local function done(res: jira.Result)
+			if p.seq ~= my or p.phase == "closed" then
+				return
+			end
+			local s = p.items.jira_search
+			if s == nil or s.query ~= text then
+				return
+			end
+			s.loading = false
+			if res.status == "ok" then
+				s.issues = res.issues
+				s.error = nil
+			elseif res.status == "logged_out" then
+				p.items.jira_status = "logged_out"
+				s.error = res.err
+			else
+				s.error = res.err or "Jira search failed"
+			end
+			push(p)
+		end
+		if kind == "search" then
+			jira.search(text, jira.SEARCH_LIMIT, done)
+		else
+			jira.get(text, done)
+		end
+	end
+	local ok = pcall(function()
+		tern.process.run({ "sleep", JIRA_DEBOUNCE }, { timeout_ms = 3000 }, function(_r: any)
+			body()
+		end)
+	end)
+	if not ok then
+		body()
+	end
+end
+
 -- Pane hits first, then directories, capped at MAX_SHOWN. `flat` keeps rank
 -- order. `visible` is the list shown, in tree order in tree mode, and `lines`
 -- lays it out as headers, tabs and leaves.
@@ -527,12 +646,19 @@ local function enter_mode(p: Picker, mode: string)
 	p.mode = mode
 	p.selected = 1
 	if mode ~= "panes" then
+		if mode == "jira" and jira_cache ~= nil and #p.items.jira_issues == 0 then
+			p.items.jira_issues = jira_cache
+			p.items.jira_status = "ready"
+		end
 		-- wt and gh run on this machine, so a remote pane's cwd is no repo here.
 		local origin = p.origin
 		local cwd = if origin ~= nil and not origin.remote then origin.cwd else nil
 		itemmodel.load(p.items, cwd, function()
 			push(p)
 		end)
+		if mode == "jira" then
+			load_jira(p)
+		end
 	else
 		refresh(p, p.query)
 	end
@@ -546,7 +672,7 @@ local function move(p: Picker, delta: number)
 	if p.mode == "panes" then
 		n = #p.visible
 	else
-		n = #itemmodel.items(p.items, p.mode :: itemmodel.Mode, p.query)
+		n = itemmodel.count(p.items, p.mode :: itemmodel.Mode, p.query)
 	end
 	if n == 0 then
 		return
@@ -593,6 +719,7 @@ local SHORTCUT_MODES: { [string]: string } = {
 	mode_panes = "panes",
 	mode_worktrees = "worktrees",
 	mode_prs = "prs",
+	mode_jira = "jira",
 }
 
 -- Activate in a worktrunk mode. An armed remove bar makes it confirm the
@@ -624,7 +751,7 @@ local function on_item_shortcut(p: Picker, cx: any, name: string)
 		end
 		push(p)
 	elseif name == "ctrlb" then
-		if mode == "prs" then
+		if mode == "prs" or mode == "jira" then
 			close_picker(p)
 			itemact.browser(cx, p.items, mode, p.query, p.selected)
 		end
@@ -655,6 +782,19 @@ local function on_shortcut(p: Picker, cx: any, name: string)
 			activate(p, cx, p.selected)
 		else
 			item_activate(p, cx, p.selected)
+		end
+		return
+	end
+	if name == "jira_refresh" then
+		if p.mode == "jira" and p.items.confirm == nil then
+			load_jira(p)
+		end
+		return
+	end
+	if name == "jira_type" then
+		if p.mode == "jira" and p.items.confirm == nil then
+			itemact.jira_cycle_type(cx, p.items, p.mode :: itemmodel.Mode, p.query, p.selected)
+			push(p)
 		end
 		return
 	end
@@ -690,6 +830,9 @@ local function on_event(p: Picker, ev: any, cx: any)
 			p.parsed = match.parse_query(ev.value)
 			p.selected = 1
 			p.items.confirm = nil
+			if p.mode == "jira" then
+				schedule_jira_search(p)
+			end
 			push(p)
 		end
 	elseif ev.ev == "shortcut" then
@@ -890,6 +1033,17 @@ tern.command({
 	keys = { "ctrl+alt+shift+r" },
 	run = function(cx: any)
 		open(cx, "worktrees")
+	end,
+})
+
+tern.command({
+	id = "open-jira",
+	title = "Jira issues...",
+	available = function(_cx: any): boolean
+		return true
+	end,
+	run = function(cx: any)
+		open(cx, "jira")
 	end,
 })
 

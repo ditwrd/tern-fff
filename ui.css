@@ -286,6 +286,9 @@
 /* Worktrunk and PR rows: same tone pattern as the program chips. */
 .fff-root .fff-k-pr { --tone: var(--accent); }
 .fff-root .fff-k-pr-draft { --tone: var(--t3); }
+.fff-root .fff-k-jira { --tone: var(--accent); }
+.fff-root .fff-k-jira-bug { --tone: var(--bad, #c2335f); }
+.fff-root .fff-k-jira-state { --tone: var(--t3); }
 .fff-root .fff-k-wt { --tone: var(--t2); }
 .fff-root .fff-k-main { --tone: var(--t1); }
 

@@ -31,6 +31,7 @@ local HINTS = {
 	{ keys = "ctrl+b", label = "pin" },
 	{ keys = "ctrl+t", label = "worktrunk" },
 	{ keys = "ctrl+p", label = "prs" },
+	{ keys = "ctrl+j", label = "jira" },
 	{ keys = "esc", label = "close" },
 }
 
@@ -48,6 +49,7 @@ local MODE_LABELS: { [string]: string } = {
 	panes = "panes",
 	worktrees = "worktrunk",
 	prs = "prs",
+	jira = "jira",
 }
 
 -- Input placeholder when the model sends none: today's text.
@@ -418,6 +420,9 @@ return {
 		ui.shortcut("q", "ctrl+g", "mode_panes", { label = "Panes mode", category = "fff-nav" })
 		ui.shortcut("q", "ctrl+t", "mode_worktrees", { label = "Worktrunk mode", category = "fff-nav" })
 		ui.shortcut("q", "ctrl+p", "mode_prs", { label = "PRs mode", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+j", "mode_jira", { label = "Jira mode", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+r", "jira_refresh", { label = "Refresh Jira issues", category = "fff-nav" })
+		ui.shortcut("q", "ctrl+y", "jira_type", { label = "Cycle Jira branch type", category = "fff-nav" })
 		ui.shortcut("q", "ctrl+n", "create", { label = "Create branch and switch", category = "fff-nav" })
 		ui.shortcut("q", "ctrl+shift+n", "create_space", { label = "Create branch in new space", category = "fff-nav" })
 		ui.shortcut("q", "ctrl+x", "remove", { label = "Remove worktree", category = "fff-nav" })
